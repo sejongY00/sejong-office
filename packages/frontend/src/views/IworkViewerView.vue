@@ -348,11 +348,45 @@ function onPrint() {
     >
       <EditorToolbar
         :filename="filename"
+        :show-open="false"
         :show-save="false"
+        :show-utility-links="false"
         :busy="busy || converting"
-        @open="onOpen"
         @close="onClose"
-      />
+      >
+        <template #left>
+          <span v-if="hasDoc" class="iwork-badge">{{ kindBadge }}</span>
+        </template>
+
+        <template #right>
+          <template v-if="hasDoc">
+            <button
+              type="button"
+              class="iwork-btn iwork-btn--primary"
+              :disabled="busy || converting"
+              @click="onEditInOffice"
+            >
+              {{ converting ? '변환 중…' : `${targetFormat.label}로 편집` }}
+            </button>
+            <button
+              type="button"
+              class="iwork-btn"
+              :disabled="busy || converting"
+              @click="onSaveAsOffice"
+            >
+              변환 저장 (.{{ targetFormat.ext }})
+            </button>
+            <button
+              type="button"
+              class="iwork-btn"
+              :disabled="busy || converting"
+              @click="onPrint"
+            >
+              인쇄 / PDF
+            </button>
+          </template>
+        </template>
+      </EditorToolbar>
       <input
         ref="fileInput"
         class="sr-only"
@@ -363,37 +397,9 @@ function onPrint() {
 
       <div v-if="hasDoc" class="iwork-controls">
         <div class="iwork-controls__meta">
-          <span class="iwork-badge">{{ kindBadge }}</span>
           <span v-if="sceneCount > 0" class="iwork-controls__count">
             {{ sceneCount }} {{ sceneUnitLabel }}
           </span>
-        </div>
-
-        <div class="iwork-controls__actions">
-          <button
-            type="button"
-            class="iwork-btn iwork-btn--primary"
-            :disabled="busy || converting"
-            @click="onEditInOffice"
-          >
-            {{ converting ? '변환 중…' : `${targetFormat.label}로 편집` }}
-          </button>
-          <button
-            type="button"
-            class="iwork-btn"
-            :disabled="busy || converting"
-            @click="onSaveAsOffice"
-          >
-            변환 저장 (.{{ targetFormat.ext }})
-          </button>
-          <button
-            type="button"
-            class="iwork-btn"
-            :disabled="busy || converting"
-            @click="onPrint"
-          >
-            인쇄 / PDF
-          </button>
         </div>
 
         <div class="iwork-controls__zoom">
@@ -505,18 +511,21 @@ function onPrint() {
   align-items: center;
   justify-content: space-between;
   gap: 0.6rem;
-  padding: 0.45rem 0.85rem;
+  padding: 0.35rem 0.85rem;
   border-bottom: 1px solid var(--border);
   background: var(--surface);
 }
 
 .iwork-controls__meta,
-.iwork-controls__actions,
 .iwork-controls__zoom {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.4rem;
+}
+
+.iwork-controls__zoom {
+  margin-left: auto;
 }
 
 .iwork-badge {
@@ -547,12 +556,14 @@ function onPrint() {
   font: inherit;
   font-size: 0.8rem;
   font-weight: 600;
+  white-space: nowrap;
   padding: 0.28rem 0.65rem;
   border-radius: 6px;
   border: 1px solid var(--border);
   background: var(--card);
   color: var(--ink);
   cursor: pointer;
+  -webkit-app-region: no-drag;
 }
 
 .iwork-btn:hover:not(:disabled) {

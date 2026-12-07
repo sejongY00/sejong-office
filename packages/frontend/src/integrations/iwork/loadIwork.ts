@@ -6,6 +6,8 @@ import {
 } from 'iwork-viewer';
 import iworkWorkerUrl from 'iwork-viewer/worker/iwork.worker.js?url';
 import { extensionOf } from '@/config/app';
+import { parseModernPagesDocument } from './parseModernPages';
+import { renderModernPagesDocument } from './renderModernPages';
 
 export type { IworkKind, IworkViewerInstance };
 
@@ -68,6 +70,15 @@ export async function openIworkInContainer(
   signal?: AbortSignal,
 ): Promise<IworkViewerInstance> {
   const kind = iworkKindFromFilename(filename);
+  if (kind === 'pages') {
+    const modernPages = parseModernPagesDocument(buffer, filename);
+    if (signal?.aborted) {
+      throw new DOMException('iWork parsing was aborted.', 'AbortError');
+    }
+    if (modernPages) {
+      return renderModernPagesDocument(modernPages, target);
+    }
+  }
   try {
     return await renderIworkDocument(buffer, target, kind, {
       workerUrl: iworkWorkerUrl,

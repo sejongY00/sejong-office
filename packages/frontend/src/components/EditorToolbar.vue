@@ -19,17 +19,21 @@ const props = withDefaults(
     filename: string;
     saveStatus?: DocumentSaveStatus;
     saveLabel?: string;
+    showOpen?: boolean;
     showSave?: boolean;
     showExportActions?: boolean;
     showFilename?: boolean;
+    showUtilityLinks?: boolean;
     busy?: boolean;
   }>(),
   {
     saveStatus: 'pristine',
     saveLabel: '다운로드',
+    showOpen: true,
     showSave: true,
     showExportActions: false,
     showFilename: true,
+    showUtilityLinks: true,
     busy: false,
   },
 );
@@ -97,16 +101,19 @@ onUnmounted(stopGuard);
 </script>
 
 <template>
-  <header class="toolbar">
+  <header class="toolbar" :class="{ 'toolbar--actions-right': Boolean($slots.right) }">
     <div class="toolbar__left">
       <button
+        v-if="showOpen"
         type="button"
         class="toolbar__btn"
+        data-open-button
         :disabled="busy"
         @click="$emit('open')"
       >
         열기
       </button>
+      <slot name="left" />
       <button
         v-if="showSave"
         type="button"
@@ -144,8 +151,11 @@ onUnmounted(stopGuard);
       {{ showFilename ? displayFilename : '' }}
     </p>
     <div class="toolbar__right">
+      <div v-if="$slots.right" class="toolbar__right-actions">
+        <slot name="right" />
+      </div>
       <a
-        v-if="!isDesktop"
+        v-if="showUtilityLinks && !isDesktop"
         class="toolbar__icon-link"
         :href="APP_LATEST_RELEASE_URL"
         target="_blank"
@@ -161,6 +171,7 @@ onUnmounted(stopGuard);
         </svg>
       </a>
       <RouterLink
+        v-if="showUtilityLinks"
         class="toolbar__icon-link"
         to="/licenses"
         title="오픈소스 라이선스"
@@ -197,11 +208,16 @@ onUnmounted(stopGuard);
 
 .toolbar__left {
   display: flex;
+  align-items: center;
   gap: 0.4rem;
   justify-self: start;
   max-width: 100%;
   overflow-x: auto;
   scrollbar-width: none;
+}
+
+.toolbar__left:empty {
+  display: none;
 }
 
 .toolbar__left::-webkit-scrollbar {
@@ -213,6 +229,43 @@ onUnmounted(stopGuard);
   gap: 2px;
   align-items: center;
   justify-self: end;
+}
+
+.toolbar__right-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-right: 0.35rem;
+  padding-right: 0.5rem;
+  border-right: 1px solid var(--border);
+  -webkit-app-region: no-drag;
+}
+
+.toolbar__right-actions:empty {
+  display: none;
+}
+
+.toolbar__right-actions :deep(button),
+.toolbar__right-actions :deep(a) {
+  -webkit-app-region: no-drag;
+}
+
+.toolbar--actions-right {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.toolbar--actions-right .toolbar__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: none;
+  text-align: left;
+}
+
+.toolbar--actions-right .toolbar__right {
+  margin-left: auto;
+  flex: 0 0 auto;
 }
 
 .toolbar__title {
@@ -287,6 +340,24 @@ onUnmounted(stopGuard);
   .toolbar__btn {
     min-height: 2.5rem;
     padding: 0.4rem 0.75rem;
+  }
+
+  .toolbar--actions-right {
+    flex-wrap: wrap;
+  }
+
+  .toolbar--actions-right .toolbar__right {
+    max-width: 100%;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    row-gap: 0.35rem;
+  }
+
+  .toolbar__right-actions {
+    flex-wrap: wrap;
+    border-right: none;
+    padding-right: 0;
+    margin-right: 0.15rem;
   }
 }
 </style>

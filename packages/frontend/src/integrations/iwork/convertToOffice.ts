@@ -8,6 +8,7 @@ import type {
 } from 'iwork-viewer';
 import { fetchBlankTemplate } from '@/utils/appError';
 import { toZipEntryBytes, validateAndSanitizeOfficeBlob } from '@/utils/ooxmlSafety';
+import { getPagesTableMeta, type PagesStyledParagraph } from './parseModernPages';
 
 export interface ConvertedOfficeDocument {
   readonly filename: string;
@@ -142,6 +143,13 @@ function buildDocxParagraphsForBlock(block: IworkTextBlock): string[] {
 
   if (block.paragraphs && block.paragraphs.length > 0) {
     return block.paragraphs.map((para) => {
+      const styledPara = para as PagesStyledParagraph;
+      const paraJc =
+        styledPara.align === 'center'
+          ? '<w:jc w:val="center"/>'
+          : styledPara.align === 'right'
+            ? '<w:jc w:val="right"/>'
+            : jc;
       const spacingAttrs: string[] = [];
       if (para.spaceBefore && para.spaceBefore > 0) {
         spacingAttrs.push(`w:before="${Math.round(para.spaceBefore * 20)}"`);
@@ -150,7 +158,7 @@ function buildDocxParagraphsForBlock(block: IworkTextBlock): string[] {
         spacingAttrs.push(`w:after="${Math.round(para.spaceAfter * 20)}"`);
       }
       const spacing = spacingAttrs.length ? `<w:spacing ${spacingAttrs.join(' ')}/>` : '';
-      const pPr = jc || spacing ? `<w:pPr>${jc}${spacing}</w:pPr>` : '';
+      const pPr = paraJc || spacing ? `<w:pPr>${paraJc}${spacing}</w:pPr>` : '';
 
       const runXmlList: string[] = [];
       if (para.bullet) {
@@ -159,18 +167,18 @@ function buildDocxParagraphsForBlock(block: IworkTextBlock): string[] {
             bold: para.bold ?? block.bold,
             italic: para.italic ?? block.italic,
             color: para.color ?? block.color,
-            fontSize: block.fontSize,
+            fontSize: styledPara.fontSize ?? block.fontSize,
           }),
         );
       }
-      for (const run of para.runs) {
+      for (const run of styledPara.runs) {
         if (!run.text) continue;
         runXmlList.push(
           buildDocxRunXml(run.text, {
             bold: run.bold ?? para.bold ?? block.bold,
             italic: run.italic ?? para.italic ?? block.italic,
             color: run.color ?? para.color ?? block.color,
-            fontSize: block.fontSize,
+            fontSize: run.fontSize ?? styledPara.fontSize ?? block.fontSize,
           }),
         );
       }
@@ -240,6 +248,7 @@ function buildDocxTable(table: IworkTable): string {
   const borderColor = normalizeHexColor(table.borderColor) ?? 'CBD5E1';
   const headerRowBg = normalizeHexColor(table.headerRowBackground) ?? 'F1F5F9';
   const headerColBg = normalizeHexColor(table.headerColumnBackground) ?? 'F8FAFC';
+  const visualMeta = getPagesTableMeta(table);
 
   const defaultColTwips = Math.max(720, Math.floor(9000 / colCount));
   const rawWidths = Array.from({ length: colCount }, (_, idx) => {
@@ -272,20 +281,67 @@ function buildDocxTable(table: IworkTable): string {
 
         const isHeaderRow = r < headerRows;
         const isHeaderCol = c < headerColumns;
-        if (isHeaderRow) {
+        const cellBgHex = normalizeHexColor(visualMeta?.cellBackgrounds[r]?.[c]);
+        if (cellBgHex) {
+          tcPrParts.push(`<w:shd w:val="clear" w:color="auto" w:fill="${cellBgHex}"/>`);
+        } else if (isHeaderRow) {
           tcPrParts.push(`<w:shd w:val="clear" w:color="auto" w:fill="${headerRowBg}"/>`);
         } else if (isHeaderCol) {
           tcPrParts.push(`<w:shd w:val="clear" w:color="auto" w:fill="${headerColBg}"/>`);
         }
 
-        const cellValue = mergeInfo?.kind === 'vContinue' ? '' : (row[c] ?? '');
-        const pContent = cellValue
-          ? buildDocxRunXml(cellValue, {
-              bold: isHeaderRow || isHeaderCol,
-              fontSize: table.fontSize ?? 10.5,
+        const cellVAlign = visualMeta?.cellVerticalAligns[r]?.[c];
+        if (cellVAlign === 'middle') {
+          tcPrParts.push('<w:vAlign w:val="center"/>');
+        } else if (cellVAlign === 'bottom') {
+          tcPrParts.push('<w:vAlign w:val="bottom"/>');
+        }
+
+        const styledCellParas =
+          mergeInfo?.kind === 'vContinue' ? undefined : visualMeta?.cellParagraphs[r]?.[c];
+        if (styledCellParas && styledCellParas.length > 0) {
+          const cellParaXml = styledCellParas
+            .map((cp) => {
+              const firstRun = cp.runs.find((run) => run.text.length > 0);
+              const markerXml = cp.listLabel
+                ? buildDocxRunXml(`${cp.listLabel} `, {
+                    bold: firstRun?.bold ?? cp.bold ?? (isHeaderRow || isHeaderCol),
+                    italic: firstRun?.italic ?? cp.italic,
+                    color: firstRun?.color ?? cp.color,
+                    fontSize: firstRun?.fontSize ?? cp.fontSize ?? table.fontSize ?? 10.5,
+                  })
+                : '';
+              const runsXml = cp.runs
+                .filter((run) => run.text.length > 0)
+                .map((run) =>
+                  buildDocxRunXml(run.text, {
+                    bold: run.bold ?? cp.bold ?? (isHeaderRow || isHeaderCol),
+                    italic: run.italic ?? cp.italic,
+                    color: run.color ?? cp.color,
+                    fontSize: run.fontSize ?? cp.fontSize ?? table.fontSize ?? 10.5,
+                  }),
+                )
+                .join('');
+              const pAlign =
+                cp.align === 'center'
+                  ? '<w:pPr><w:jc w:val="center"/></w:pPr>'
+                  : cp.align === 'right'
+                    ? '<w:pPr><w:jc w:val="right"/></w:pPr>'
+                    : '';
+              return `<w:p>${pAlign}${markerXml}${runsXml}</w:p>`;
             })
-          : '';
-        cells.push(`<w:tc><w:tcPr>${tcPrParts.join('')}</w:tcPr><w:p>${pContent}</w:p></w:tc>`);
+            .join('');
+          cells.push(`<w:tc><w:tcPr>${tcPrParts.join('')}</w:tcPr>${cellParaXml}</w:tc>`);
+        } else {
+          const cellValue = mergeInfo?.kind === 'vContinue' ? '' : (row[c] ?? '');
+          const pContent = cellValue
+            ? buildDocxRunXml(cellValue, {
+                bold: isHeaderRow || isHeaderCol,
+                fontSize: table.fontSize ?? 10.5,
+              })
+            : '';
+          cells.push(`<w:tc><w:tcPr>${tcPrParts.join('')}</w:tcPr><w:p>${pContent}</w:p></w:tc>`);
+        }
       }
       return `<w:tr>${cells.join('')}</w:tr>`;
     })

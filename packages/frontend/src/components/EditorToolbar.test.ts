@@ -178,4 +178,100 @@ describe('EditorToolbar release download button', () => {
     expect(confirmUnsavedChanges).toHaveBeenNthCalledWith(4, 'close');
     expect(windowConfirm).not.toHaveBeenCalled();
   });
+
+  it('hides the open button when showOpen is false', async () => {
+    const wrapper = mountToolbar();
+    expect(wrapper.find('[data-open-button]').exists()).toBe(true);
+
+    await wrapper.setProps({ showOpen: false });
+    expect(wrapper.find('[data-open-button]').exists()).toBe(false);
+  });
+
+  it('renders right slot actions to the left of download and license links', () => {
+    mockMatchMedia(false);
+    const wrapper = mount(EditorToolbar, {
+      props: {
+        filename: 'sample.pages',
+        showOpen: false,
+        showSave: false,
+      },
+      slots: {
+        left: '<span data-left-badge>Pages</span>',
+        right: '<button type="button" data-right-action>편집</button>',
+      },
+      global: {
+        stubs: {
+          RouterLink: RouterLinkStub,
+        },
+      },
+    });
+
+    expect(wrapper.find('header.toolbar').classes()).toContain('toolbar--actions-right');
+    expect(wrapper.find('.toolbar__left [data-open-button]').exists()).toBe(false);
+    expect(wrapper.find('.toolbar__left [data-left-badge]').exists()).toBe(true);
+
+    const rightControls = wrapper.find('.toolbar__right').findAll('a, button');
+    const actionIndex = rightControls.findIndex((el) =>
+      el.element.hasAttribute('data-right-action'),
+    );
+    const downloadIndex = rightControls.findIndex((el) =>
+      el.element.hasAttribute('data-download-release-link'),
+    );
+    const licenseIndex = rightControls.findIndex(
+      (el) => el.attributes('aria-label') === '라이선스',
+    );
+
+    expect(actionIndex).toBe(0);
+    expect(downloadIndex).toBeGreaterThan(actionIndex);
+    expect(licenseIndex - downloadIndex).toBe(1);
+  });
+
+  it('hides download and license links when showUtilityLinks is false while keeping window controls', () => {
+    mockMatchMedia(false);
+    const webWrapper = mount(EditorToolbar, {
+      props: {
+        filename: 'sample.pages',
+        showOpen: false,
+        showSave: false,
+        showUtilityLinks: false,
+      },
+      slots: {
+        right: '<button type="button" data-right-action>편집</button>',
+      },
+      global: {
+        stubs: {
+          RouterLink: RouterLinkStub,
+        },
+      },
+    });
+
+    expect(webWrapper.find('[data-download-release-link]').exists()).toBe(false);
+    expect(webWrapper.find('[aria-label="라이선스"]').exists()).toBe(false);
+    expect(webWrapper.find('[data-right-action]').exists()).toBe(true);
+    expect(webWrapper.find('[data-win-action="browser-close"]').exists()).toBe(true);
+
+    window.sejongDesktop = mockDesktopBridge();
+    const desktopWrapper = mount(EditorToolbar, {
+      props: {
+        filename: 'sample.pages',
+        showOpen: false,
+        showSave: false,
+        showUtilityLinks: false,
+      },
+      slots: {
+        right: '<button type="button" data-right-action>편집</button>',
+      },
+      global: {
+        stubs: {
+          RouterLink: RouterLinkStub,
+        },
+      },
+    });
+
+    expect(desktopWrapper.find('[data-download-release-link]').exists()).toBe(false);
+    expect(desktopWrapper.find('[aria-label="라이선스"]').exists()).toBe(false);
+    expect(desktopWrapper.find('[data-right-action]').exists()).toBe(true);
+    expect(desktopWrapper.find('[data-win-action="home"]').exists()).toBe(true);
+    expect(desktopWrapper.find('[data-win-action="close"]').exists()).toBe(true);
+  });
 });
