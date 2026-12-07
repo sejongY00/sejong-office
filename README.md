@@ -29,6 +29,7 @@
 | **접속 / 설치** | [office.sejong.dev](https://office.sejong.dev) 즉시 실행 · 브라우저 PWA 설치 | [GitHub Releases](https://github.com/sejongY00/sejong-office/releases/latest)에서 macOS(`.dmg`) / Windows(`.exe`) 설치 |
 | **오피스 · PDF 편집** | 지원 (OnlyOffice + `x2t` WASM) | 지원 (설치 패키지에 오프라인 번들 내장) |
 | **한글 (HWP · HWPX)** | 지원 (`@rhwp/editor`) | 지원 (설치 패키지에 오프라인 번들 내장) |
+| **Apple iWork (Pages · Numbers · Keynote)** | 지원 (`iwork-viewer` + OOXML 변환) | 지원 (macOS 패키지 폴더 포함 오프라인 번들) |
 | **다이어그램** | Excalidraw · Mermaid · draw.io | — (웹 앱 전용) |
 | **전문 뷰어** | CAD(DXF/DWG) · 3D · AI · PSD · Markdown | — (웹 앱 전용) |
 | **이미지 · 스캔 도구** | 문서 스캐너(OCR) · 배경 제거 · 이미지 편집 | — (웹 앱 전용) |
@@ -65,6 +66,7 @@
 | --- | --- | --- | --- |
 | **오피스 / PDF** | `docx`, `doc`, `dotx`, `odt`, `rtf`, `txt`, `xlsx`, `xls`, `xltx`, `ods`, `csv`, `pptx`, `ppt`, `potx`, `odp`, `pdf` | [ranuts/document](https://github.com/ranuts/document) (ONLYOFFICE + `x2t` WASM) | 웹/데스크톱 공통, 원본 저장 또는 다운로드 |
 | **한글 문서** | `hwp`, `hwpx` | [rhwp](https://github.com/edwardkim/rhwp) (`@rhwp/editor`) | 웹/데스크톱 공통, 원본 확장자로 저장 |
+| **Apple iWork** | `pages`, `numbers`, `key` | [iwork-viewer](https://github.com/flyfish-dev/iwork-viewer) | 웹/데스크톱 공통, 전용 뷰어 및 `.docx`/`.xlsx`/`.pptx` 변환 편집 지원 |
 | **다이어그램** | `excalidraw`, `mmd`, `mermaid`, `drawio`, `xml` | Excalidraw · Mermaid · draw.io | 웹 앱 전용 |
 | **CAD 도면** | `dxf`, `dwg` | [MLightCAD](https://github.com/mlightcad/cad-viewer) (LibreDWG) | 웹 앱 전용, 한글 폴백 글꼴(Noto Sans KR) |
 | **3D 모델** | `gltf`, `glb`, `obj`, `stl`, `step`, `stp`, `iges`, `igs`, `ifc`, `3dm`, `fbx`, `dae`, `3ds`, `3mf`, `ply`, `off`, `amf`, `bim`, `brep`, `brp`, `fcstd`, `wrl`, `zip` | [Online 3D Viewer](https://github.com/kovacsv/Online3DViewer) | 웹 앱 전용, `/viewer-assets/o3dv/` 자체 호스팅 |

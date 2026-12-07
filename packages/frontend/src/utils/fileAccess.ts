@@ -2,9 +2,11 @@
 // A file opened through the picker or dropped onto the page keeps its handle, so Save overwrites
 // that same file on disk. Other browsers (Safari, Firefox, mobile) fall back to <input> + download.
 
-import { extensionOf } from '@/config/app';
+import { zipSync } from 'fflate';
+import { extensionOf, isIwork } from '@/config/app';
 import type { DesktopFileSystemFileHandle } from '@/pwa/fileLaunch';
 import { downloadBlob } from '@/utils/downloadBlob';
+import { toZipEntryBytes } from '@/utils/ooxmlSafety';
 
 type PickerType = { description?: string; accept: Record<string, string[]> };
 type PermissionHandle = FileSystemFileHandle & {
@@ -23,7 +25,135 @@ type PickerWindow = Window & {
 };
 type HandleItem = DataTransferItem & {
   getAsFileSystemHandle?(): Promise<FileSystemHandle | null>;
+  webkitGetAsEntry?(): FileSystemEntryLike | null;
 };
+
+type FileSystemEntryLike = {
+  readonly isFile: boolean;
+  readonly isDirectory: boolean;
+  readonly name: string;
+  file?(success: (file: File) => void, error?: (err: unknown) => void): void;
+  createReader?(): {
+    readEntries(
+      success: (entries: FileSystemEntryLike[]) => void,
+      error?: (err: unknown) => void,
+    ): void;
+  };
+};
+
+type IterableDirectoryHandle = FileSystemDirectoryHandle & {
+  values(): AsyncIterableIterator<FileSystemHandle>;
+};
+
+const SKIPPED_PACKAGE_ENTRIES = new Set(['.DS_Store', '__MACOSX']);
+
+async function collectDirectoryHandleEntries(
+  dirHandle: FileSystemDirectoryHandle,
+  prefix: string,
+  entries: Record<string, Uint8Array>,
+): Promise<number> {
+  let maxLastModified = 0;
+  for await (const child of (dirHandle as IterableDirectoryHandle).values()) {
+    if (SKIPPED_PACKAGE_ENTRIES.has(child.name)) continue;
+    const relPath = prefix ? `${prefix}/${child.name}` : child.name;
+    if (child.kind === 'directory') {
+      const subMod = await collectDirectoryHandleEntries(
+        child as FileSystemDirectoryHandle,
+        relPath,
+        entries,
+      );
+      if (subMod > maxLastModified) maxLastModified = subMod;
+    } else if (child.kind === 'file') {
+      const file = await (child as FileSystemFileHandle).getFile();
+      if (file.lastModified > maxLastModified) maxLastModified = file.lastModified;
+      entries[relPath] = toZipEntryBytes(new Uint8Array(await file.arrayBuffer()));
+    }
+  }
+  return maxLastModified;
+}
+
+async function packDirectoryHandleToIworkFile(
+  dirHandle: FileSystemDirectoryHandle,
+): Promise<File | null> {
+  const entries: Record<string, Uint8Array> = {};
+  const maxLastModified = await collectDirectoryHandleEntries(dirHandle, '', entries);
+  if (Object.keys(entries).length === 0) return null;
+  const zipped = zipSync(entries, { level: 0 });
+  const copy = new Uint8Array(zipped.byteLength);
+  copy.set(zipped);
+  return new File([copy], dirHandle.name, {
+    lastModified: maxLastModified || Date.now(),
+  });
+}
+
+function readAllDirectoryEntries(entry: FileSystemEntryLike): Promise<FileSystemEntryLike[]> {
+  return new Promise((resolve, reject) => {
+    const reader = entry.createReader?.();
+    if (!reader) {
+      resolve([]);
+      return;
+    }
+    const all: FileSystemEntryLike[] = [];
+    const readNext = () => {
+      reader.readEntries(
+        (batch) => {
+          if (!batch.length) {
+            resolve(all);
+            return;
+          }
+          all.push(...batch);
+          readNext();
+        },
+        (err) => reject(err),
+      );
+    };
+    readNext();
+  });
+}
+
+function readEntryAsFile(entry: FileSystemEntryLike): Promise<File> {
+  return new Promise((resolve, reject) => {
+    if (!entry.file) {
+      reject(new Error(`파일을 읽을 수 없습니다: ${entry.name}`));
+      return;
+    }
+    entry.file(resolve, reject);
+  });
+}
+
+async function collectWebkitEntryFiles(
+  entry: FileSystemEntryLike,
+  prefix: string,
+  entries: Record<string, Uint8Array>,
+): Promise<number> {
+  let maxLastModified = 0;
+  const children = await readAllDirectoryEntries(entry);
+  for (const child of children) {
+    if (SKIPPED_PACKAGE_ENTRIES.has(child.name)) continue;
+    const relPath = prefix ? `${prefix}/${child.name}` : child.name;
+    if (child.isDirectory) {
+      const subMod = await collectWebkitEntryFiles(child, relPath, entries);
+      if (subMod > maxLastModified) maxLastModified = subMod;
+    } else if (child.isFile) {
+      const file = await readEntryAsFile(child);
+      if (file.lastModified > maxLastModified) maxLastModified = file.lastModified;
+      entries[relPath] = toZipEntryBytes(new Uint8Array(await file.arrayBuffer()));
+    }
+  }
+  return maxLastModified;
+}
+
+async function packWebkitEntryToIworkFile(entry: FileSystemEntryLike): Promise<File | null> {
+  const entries: Record<string, Uint8Array> = {};
+  const maxLastModified = await collectWebkitEntryFiles(entry, '', entries);
+  if (Object.keys(entries).length === 0) return null;
+  const zipped = zipSync(entries, { level: 0 });
+  const copy = new Uint8Array(zipped.byteLength);
+  copy.set(zipped);
+  return new File([copy], entry.name, {
+    lastModified: maxLastModified || Date.now(),
+  });
+}
 
 const picker = window as PickerWindow;
 const handles = new WeakMap<File, FileSystemFileHandle>();
@@ -94,20 +224,52 @@ export async function pickFiles(
 /** Files from a drop event, with their disk handles when the browser offers them. */
 export function filesFromDrop(event: DragEvent): Promise<File[]> {
   const plain = Array.from(event.dataTransfer?.files ?? []);
-  // getAsFileSystemHandle must be called synchronously, before the drop event returns.
-  const pending = Array.from(event.dataTransfer?.items ?? [])
-    .filter((item) => item.kind === 'file')
-    .map((item) => (item as HandleItem).getAsFileSystemHandle?.());
-  if (!pending.length || pending.some((p) => !p)) return Promise.resolve(plain);
+  const items = Array.from(event.dataTransfer?.items ?? []).filter(
+    (item) => item.kind === 'file',
+  );
+  // getAsFileSystemHandle / webkitGetAsEntry must be called synchronously, before the drop event returns.
+  const pendingHandles = items.map((item) => (item as HandleItem).getAsFileSystemHandle?.());
+  const webkitEntries = items.map((item) => (item as HandleItem).webkitGetAsEntry?.() ?? null);
 
-  return Promise.all(pending)
-    .then(async (found) => {
-      const files: File[] = [];
-      for (const handle of found) {
-        if (handle?.kind !== 'file') continue;
-        const fileHandle = handle as FileSystemFileHandle;
-        files.push(remember(await fileHandle.getFile(), fileHandle));
+  if (pendingHandles.length && !pendingHandles.some((p) => !p)) {
+    return Promise.all(pendingHandles)
+      .then(async (found) => {
+        const files: File[] = [];
+        for (const handle of found) {
+          if (!handle) continue;
+          if (handle.kind === 'file') {
+            const fileHandle = handle as FileSystemFileHandle;
+            files.push(remember(await fileHandle.getFile(), fileHandle));
+          } else if (handle.kind === 'directory' && isIwork(handle.name)) {
+            const packed = await packDirectoryHandleToIworkFile(handle as FileSystemDirectoryHandle);
+            if (packed) files.push(packed);
+          }
+        }
+        return files.length ? files : plain;
+      })
+      .catch(() => plain);
+  }
+
+  const hasIworkPackageDir = webkitEntries.some(
+    (entry) => Boolean(entry && entry.isDirectory && isIwork(entry.name)),
+  );
+  if (!hasIworkPackageDir) {
+    return Promise.resolve(plain);
+  }
+
+  return Promise.all(
+    webkitEntries.map(async (entry, idx) => {
+      if (entry && entry.isDirectory && isIwork(entry.name)) {
+        return packWebkitEntryToIworkFile(entry);
       }
+      if (entry && entry.isFile) {
+        return readEntryAsFile(entry);
+      }
+      return plain[idx] ?? null;
+    }),
+  )
+    .then((resolved) => {
+      const files = resolved.filter((file): file is File => Boolean(file));
       return files.length ? files : plain;
     })
     .catch(() => plain);

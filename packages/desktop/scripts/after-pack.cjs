@@ -9,12 +9,16 @@ const UTIS_BY_ICON_FILE = {
     'com.microsoft.word.doc',
     'org.oasis-open.opendocument.text',
     'public.rtf',
+    'com.apple.iwork.pages.sffpages',
+    'com.apple.iwork.pages.pages',
   ],
   'file-excel.icns': [
     'org.openxmlformats.spreadsheetml.sheet',
     'org.openxmlformats.spreadsheetml.template',
     'com.microsoft.excel.xls',
     'org.oasis-open.opendocument.spreadsheet',
+    'com.apple.iwork.numbers.sffnumbers',
+    'com.apple.iwork.numbers.numbers',
   ],
   'file-csv.icns': ['public.comma-separated-values-text'],
   'file-powerpoint.icns': [
@@ -22,6 +26,8 @@ const UTIS_BY_ICON_FILE = {
     'org.openxmlformats.presentationml.template',
     'com.microsoft.powerpoint.ppt',
     'org.oasis-open.opendocument.presentation',
+    'com.apple.iwork.keynote.sffkey',
+    'com.apple.iwork.keynote.key',
   ],
   'file-pdf.icns': ['com.adobe.pdf'],
   'file-hwp.icns': [

@@ -36,6 +36,7 @@
     "draco3d": "^1.5.7",
     "element-plus": "^2.14.3",
     "fflate": "^0.8.2",
+    "iwork-viewer": "^0.0.2",
     "jscanify": "^1.4.3",
     "lodash-es": "^4.17.21",
     "marked": "^16.4.2",

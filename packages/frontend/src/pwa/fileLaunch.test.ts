@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { isHwp, isOffice } from '@/config/app';
+import { isHwp, isIwork, isOffice } from '@/config/app';
 import { acceptDiskVersion, changedOnDisk, handleOf, saveFile } from '@/utils/fileAccess';
 import {
   createDesktopFileHandle,
@@ -292,7 +292,7 @@ describe('manifest.webmanifest file handling', () => {
     }
   });
 
-  it('registers only supported Office and HWP extensions without duplicates', () => {
+  it('registers only supported Office, HWP, and iWork extensions without duplicates', () => {
     const seen = new Set<string>();
     for (const handler of manifest.file_handlers ?? []) {
       for (const [mime, exts] of Object.entries(handler.accept)) {
@@ -303,12 +303,12 @@ describe('manifest.webmanifest file handling', () => {
           expect(seen.has(ext)).toBe(false);
           seen.add(ext);
           const sample = `sample${ext}`;
-          expect(isOffice(sample) || isHwp(sample)).toBe(true);
+          expect(isOffice(sample) || isHwp(sample) || isIwork(sample)).toBe(true);
         }
       }
     }
 
-    for (const required of ['.docx', '.xlsx', '.pptx', '.hwp', '.hwpx']) {
+    for (const required of ['.docx', '.xlsx', '.pptx', '.hwp', '.hwpx', '.pages', '.numbers', '.key']) {
       expect(seen.has(required)).toBe(true);
     }
   });

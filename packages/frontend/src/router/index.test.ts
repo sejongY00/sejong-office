@@ -6,6 +6,7 @@ describe('router', () => {
     ['/', 'home'],
     ['/editor/office', 'office-editor'],
     ['/editor/rhwp', 'rhwp-editor'],
+    ['/viewer/iwork', 'iwork-viewer'],
     ['/tools/scanner', 'tools-scanner'],
     ['/licenses', 'licenses'],
   ])('resolves %s to %s', (path, name) => {

@@ -6,9 +6,17 @@ interface PendingViewerFiles {
 }
 
 let pending: PendingViewerFiles | null = null;
+let iworkToken = 0;
 
 export function stageViewerFiles(kind: ViewerKind, files: readonly File[]) {
   pending = { kind, files: [...files] };
+  if (kind === 'iwork') {
+    iworkToken += 1;
+  }
+}
+
+export function iworkOpenToken(): number {
+  return iworkToken;
 }
 
 export function consumeViewerFiles(kind: ViewerKind): File[] {

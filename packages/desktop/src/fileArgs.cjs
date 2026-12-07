@@ -1,5 +1,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
+const { isIworkPackagePath } = require('./iworkPackage.cjs');
 
 /**
  * Extract existing file paths passed via OS command-line arguments.
@@ -29,7 +30,9 @@ function extractFilePathsFromArgv(argv, cwd = process.cwd(), appEntryPath = '') 
 
     try {
       const stat = fs.statSync(resolved);
-      if (stat.isFile() && !seen.has(resolved)) {
+      const isSupportedEntry =
+        stat.isFile() || (stat.isDirectory() && isIworkPackagePath(resolved));
+      if (isSupportedEntry && !seen.has(resolved)) {
         seen.add(resolved);
         result.push(resolved);
       }

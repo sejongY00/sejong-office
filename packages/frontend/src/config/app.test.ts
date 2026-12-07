@@ -5,6 +5,7 @@ import {
   diagramKindFor,
   extensionOf,
   isHwp,
+  isIwork,
   isOffice,
   isScannerImage,
   toolKindFor,
@@ -63,8 +64,17 @@ describe('which screen opens a file', () => {
     ['a.ai', 'illustrator'],
     ['a.psd', 'photoshop'],
     ['a.md', 'markdown'],
+    ['a.pages', 'iwork'],
+    ['a.NUMBERS', 'iwork'],
+    ['a.key', 'iwork'],
   ])('%s opens the %s viewer', (name, kind) => {
     expect(viewerKindFor(name)).toBe(kind);
+  });
+
+  it.each(['a.pages', 'b.NUMBERS', 'c.key'])('%s is recognized as Apple iWork', (name) => {
+    expect(isIwork(name)).toBe(true);
+    expect(isOffice(name)).toBe(false);
+    expect(isHwp(name)).toBe(false);
   });
 
   it.each([

@@ -13,6 +13,7 @@
 | **ranuts/document** (ONLYOFFICE Editor + x2t WebAssembly) | `AGPL-3.0` | [ranuts/document](https://github.com/ranuts/document) | 웹에서는 iframe으로([sejongY00/document](https://github.com/sejongY00/document)) 임베드하고, 데스크톱에서는 오프라인으로 번들되는 클라이언트 측 오피스/PDF 편집기입니다. |
 | **ONLYOFFICE DocumentServer** (upstream) | `AGPL-3.0` | [ONLYOFFICE/DocumentServer](https://github.com/ONLYOFFICE/DocumentServer) | `ranuts/document`의 원본(upstream) 편집기 SDK·엔진입니다. ONLYOFFICE는 Ascensio System SIA의 상표이며 본 프로젝트와 제휴 관계가 없습니다. |
 | **rhwp** (`@rhwp/editor`, `@rhwp/core`) | `MIT` | [edwardkim/rhwp](https://github.com/edwardkim/rhwp) | 클라이언트 측 HWP/HWPX 뷰어 및 편집기입니다(웹은 [sejongY00/rhwp](https://github.com/sejongY00/rhwp) iframe, 데스크톱은 오프라인 번들 사용). 주식회사 한글과컴퓨터와 제휴 관계가 없는 독립 프로젝트입니다. |
+| **iwork-viewer** (`iwork-viewer`) | `Apache-2.0` | [flyfish-dev/iwork-viewer](https://github.com/flyfish-dev/iwork-viewer) | 클라이언트 측 Apple iWork(`.pages`, `.numbers`, `.key`) 오프라인 뷰어 및 IWA/iWork '09 파서입니다. |
 
 ---
 
@@ -123,5 +124,6 @@ Sejong Office는 상용 독점 글꼴(맑은 고딕, 바탕, 돋움, 굴림, Cal
 - **한글**, **한컴**, **HWP**, **HWPX**는 주식회사 한글과컴퓨터(Hancom Inc.)의 등록 상표입니다.
 - **AutoCAD**, **DWG**는 Autodesk, Inc.의 상표입니다.
 - **Adobe**, **Photoshop**, **Illustrator**는 Adobe Inc.의 상표입니다.
+- **Apple**, **Pages**, **Numbers**, **Keynote**는 Apple Inc.의 상표입니다.
 
 Sejong Office는 독립적인 오픈소스 프로젝트이며, 위의 어떤 상표권자와도 제휴·후원·승인 관계가 없습니다.

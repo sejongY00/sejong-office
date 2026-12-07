@@ -49,6 +49,11 @@ const {
   validateFileWritePayload,
   writeFileAtomically,
 } = require('../src/fileSafety.cjs');
+const {
+  isIworkPackagePath,
+  packDirectoryToZip,
+  readDocumentOrPackage,
+} = require('../src/iworkPackage.cjs');
 const { enrichMacInfoPlist } = require('../scripts/after-pack.cjs');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -124,6 +129,11 @@ test('enrichMacInfoPlist adds LSItemContentTypes and HWP UTIs for Finder icons',
   );
   assert.ok(
     enriched.UTImportedTypeDeclarations.some((u) => u.UTTypeIdentifier === 'com.hancom.hwp'),
+  );
+  assert.ok(
+    enriched.CFBundleDocumentTypes[1].LSItemContentTypes.includes(
+      'com.apple.iwork.pages.sffpages',
+    ),
   );
 });
 
@@ -1007,6 +1017,54 @@ test('main.cjs wires writeFileAtomically, app logger events, and multi-window cl
     mainSource,
     /ipcMain\.handle\('sejong:window-close',\s*async\s*\(event\)\s*=>[\s\S]*win\.webContents\.id\s*===\s*event\.sender\.id[\s\S]*queryWindowUnsavedChanges\(win\)[\s\S]*getUnsavedChangesDialogOptions\('close'\)[\s\S]*return false;[\s\S]*confirmedAppExit = true;[\s\S]*app\.quit\(\);[\s\S]*return true;/,
   );
+});
+
+test('iworkPackage packs macOS iWork package directories into valid ZIP bytes and rejects plain directories', async () => {
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'sejong-iwork-pkg-'));
+  try {
+    const pagesPkg = path.join(tmpDir, '보고서.pages');
+    const indexDir = path.join(pagesPkg, 'Index');
+    const dataDir = path.join(pagesPkg, 'Data');
+    const plainDir = path.join(tmpDir, 'ordinary-folder');
+    mkdirSync(indexDir, { recursive: true });
+    mkdirSync(dataDir, { recursive: true });
+    mkdirSync(plainDir, { recursive: true });
+
+    const docIwa = Buffer.from([1, 2, 3, 4, 5, 6, 7, 8]);
+    const previewPdf = Buffer.from('%PDF-1.4\n%test\n', 'utf8');
+    writeFileSync(path.join(indexDir, 'Document.iwa'), docIwa);
+    writeFileSync(path.join(dataDir, '한글이미지.png'), previewPdf);
+    writeFileSync(path.join(pagesPkg, '.DS_Store'), Buffer.from('ignored'));
+
+    assert.equal(isIworkPackagePath(pagesPkg), true);
+    assert.equal(isIworkPackagePath(plainDir), false);
+
+    const packed = await packDirectoryToZip(pagesPkg);
+    assert.equal(Buffer.from(packed.bytes.subarray(0, 4)).toString('hex'), '504b0304');
+
+    const snapshot = await readDocumentOrPackage(pagesPkg);
+    assert.equal(snapshot.name, '보고서.pages');
+    assert.deepEqual(snapshot.bytes, packed.bytes);
+
+    // Verify generated ZIP entries contain expected files and skip .DS_Store
+    const { unzipSync } = await import('fflate');
+    const unzipped = unzipSync(snapshot.bytes);
+    assert.deepEqual(Object.keys(unzipped).sort(), ['Data/한글이미지.png', 'Index/Document.iwa']);
+    assert.deepEqual(Buffer.from(unzipped['Index/Document.iwa']), docIwa);
+    assert.deepEqual(Buffer.from(unzipped['Data/한글이미지.png']), previewPdf);
+
+    // extractFilePathsFromArgv accepts .pages/.numbers/.key package directories, ignores plain folders
+    const extracted = extractFilePathsFromArgv(
+      ['Sejong Office', pagesPkg, plainDir],
+      tmpDir,
+      '',
+    );
+    assert.deepEqual(extracted, [pagesPkg]);
+
+    await assert.rejects(() => readDocumentOrPackage(plainDir), { code: 'EISDIR' });
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 

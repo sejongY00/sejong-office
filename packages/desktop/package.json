@@ -99,7 +99,8 @@
           "dotx",
           "doc",
           "odt",
-          "rtf"
+          "rtf",
+          "pages"
         ],
         "name": "Word Document",
         "description": "Word 문서",
@@ -111,7 +112,8 @@
           "xlsx",
           "xltx",
           "xls",
-          "ods"
+          "ods",
+          "numbers"
         ],
         "name": "Excel Spreadsheet",
         "description": "Excel 스프레드시트",
@@ -132,7 +134,8 @@
           "pptx",
           "potx",
           "ppt",
-          "odp"
+          "odp",
+          "key"
         ],
         "name": "PowerPoint Presentation",
         "description": "PowerPoint 프레젠테이션",

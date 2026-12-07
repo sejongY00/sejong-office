@@ -64,9 +64,9 @@ const updateButtonAriaLabel = computed(() =>
 );
 
 const DESKTOP_ACCEPT =
-  '.docx,.xlsx,.pptx,.pdf,.hwp,.hwpx,.odt,.ods,.odp,.doc,.xls,.ppt,.rtf,.txt,.csv,.dotx,.xltx,.potx';
+  '.docx,.xlsx,.pptx,.pdf,.hwp,.hwpx,.odt,.ods,.odp,.doc,.xls,.ppt,.rtf,.txt,.csv,.dotx,.xltx,.potx,.pages,.numbers,.key';
 const WEB_ACCEPT =
-  '.docx,.xlsx,.pptx,.pdf,.hwp,.hwpx,.odt,.ods,.odp,.doc,.xls,.ppt,.rtf,.txt,.csv,.excalidraw,.mmd,.mermaid,.drawio,.xml,.dxf,.dwg,.ai,.psd,.md,.markdown,.3dm,.3ds,.3mf,.amf,.bim,.brp,.brep,.dae,.fbx,.fcstd,.gltf,.glb,.ifc,.igs,.iges,.stp,.step,.stl,.obj,.off,.ply,.wrl,.zip,.bin,.mtl,.png,.jpg,.jpeg,.webp,.ico';
+  '.docx,.xlsx,.pptx,.pdf,.hwp,.hwpx,.odt,.ods,.odp,.doc,.xls,.ppt,.rtf,.txt,.csv,.pages,.numbers,.key,.excalidraw,.mmd,.mermaid,.drawio,.xml,.dxf,.dwg,.ai,.psd,.md,.markdown,.3dm,.3ds,.3mf,.amf,.bim,.brp,.brep,.dae,.fbx,.fcstd,.gltf,.glb,.ifc,.igs,.iges,.stp,.step,.stl,.obj,.off,.ply,.wrl,.zip,.bin,.mtl,.png,.jpg,.jpeg,.webp,.ico';
 
 usePageTitle();
 
@@ -132,6 +132,12 @@ const viewerTypes = [
     extension: 'md',
     title: '마크다운',
     subtitle: '.md · 입력 미리보기',
+  },
+  {
+    route: 'iwork-viewer',
+    extension: 'pages',
+    title: 'Apple iWork',
+    subtitle: 'Pages · Numbers · Keynote (.pages · .numbers · .key)',
   },
 ] as const;
 
@@ -317,8 +323,8 @@ function formatRecentMeta(entry: RecentFileEntry): string {
           <span class="drop__hint">
             {{
               isDesktop
-                ? '오피스 문서 (Word · Excel · PowerPoint · PDF · CSV) · 한글 문서 (HWP · HWPX)'
-                : '오피스·PDF · HWP/HWPX · 다이어그램 · CAD · 3D · 일러스트(.ai) · 포토샵(.psd) · 마크다운(.md) · 이미지(스캐너) · 아이콘(.ico)'
+                ? '오피스 문서 (Word · Excel · PowerPoint · PDF · CSV) · 한글 문서 (HWP · HWPX) · Apple iWork (Pages · Numbers · Keynote)'
+                : '오피스·PDF · HWP/HWPX · Apple iWork(Pages·Numbers·Keynote) · 다이어그램 · CAD · 3D · 일러스트(.ai) · 포토샵(.psd) · 마크다운(.md) · 이미지(스캐너) · 아이콘(.ico)'
             }}
           </span>
         </label>

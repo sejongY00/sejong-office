@@ -27,7 +27,8 @@
         "application/vnd.openxmlformats-officedocument.wordprocessingml.template": [".dotx"],
         "application/msword": [".doc"],
         "application/vnd.oasis.opendocument.text": [".odt"],
-        "application/rtf": [".rtf"]
+        "application/rtf": [".rtf"],
+        "application/vnd.apple.pages": [".pages"]
       },
       "icons": [
         { "src": "/icons/file-word.png", "sizes": "256x256", "type": "image/png" }
@@ -41,7 +42,8 @@
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"],
         "application/vnd.openxmlformats-officedocument.spreadsheetml.template": [".xltx"],
         "application/vnd.ms-excel": [".xls"],
-        "application/vnd.oasis.opendocument.spreadsheet": [".ods"]
+        "application/vnd.oasis.opendocument.spreadsheet": [".ods"],
+        "application/vnd.apple.numbers": [".numbers"]
       },
       "icons": [
         { "src": "/icons/file-excel.png", "sizes": "256x256", "type": "image/png" }
@@ -66,7 +68,8 @@
         "application/vnd.openxmlformats-officedocument.presentationml.presentation": [".pptx"],
         "application/vnd.openxmlformats-officedocument.presentationml.template": [".potx"],
         "application/vnd.ms-powerpoint": [".ppt"],
-        "application/vnd.oasis.opendocument.presentation": [".odp"]
+        "application/vnd.oasis.opendocument.presentation": [".odp"],
+        "application/vnd.apple.keynote": [".key"]
       },
       "icons": [
         { "src": "/icons/file-powerpoint.png", "sizes": "256x256", "type": "image/png" }

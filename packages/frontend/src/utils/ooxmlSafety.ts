@@ -24,7 +24,7 @@ const utf8Encoder = new TextEncoder();
 // Uint8Array came from another realm (e.g. Node TextEncoder or jsdom Blob.arrayBuffer()).
 const FflateUint8Array = zipSync({}).constructor as new (length: number) => Uint8Array;
 
-function toZipEntryBytes(bytes: Uint8Array): Uint8Array {
+export function toZipEntryBytes(bytes: Uint8Array): Uint8Array {
   if (Object.getPrototypeOf(bytes) === FflateUint8Array.prototype) return bytes;
   const copy = new FflateUint8Array(bytes.byteLength);
   copy.set(bytes);

@@ -46,7 +46,7 @@ export default defineConfig(({ mode }) => {
       },
     },
     optimizeDeps: {
-      exclude: ['ppu-paddle-ocr', 'onnxruntime-web'],
+      exclude: ['ppu-paddle-ocr', 'onnxruntime-web', 'iwork-viewer'],
     },
     server: {
       port: 5173,

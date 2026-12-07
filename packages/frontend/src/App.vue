@@ -5,6 +5,9 @@ import DesktopWindowControls from '@/components/DesktopWindowControls.vue';
 import UpdateBanner from '@/components/UpdateBanner.vue';
 import { useOpenDocument } from '@/composables/useOpenDocument';
 import {
+  iworkOpenToken,
+} from '@/composables/viewerSession';
+import {
   bindSessionPageHideOnce,
   hwpOpenToken,
 } from '@/composables/useSessionLifecycle';
@@ -94,6 +97,10 @@ const viewKey = computed(() => {
   if (route.name === 'rhwp-editor') {
     return `rhwp-${hwpOpenToken()}`;
   }
+  // Token changes on every staged iWork open so the view remounts with the new document.
+  if (route.name === 'iwork-viewer') {
+    return `iwork-${String(route.query.d ?? iworkOpenToken())}`;
+  }
   if (
     route.name === 'excalidraw-editor' ||
     route.name === 'mermaid-editor' ||
@@ -125,6 +132,7 @@ const viewKey = computed(() => {
         'Model3DViewerView',
         'IllustratorViewerView',
         'PhotoshopViewerView',
+        'IworkViewerView',
         'MarkdownViewerView',
         'ToolsScannerView',
         'ToolsBgRemoveView',

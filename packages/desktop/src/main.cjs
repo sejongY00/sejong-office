@@ -15,6 +15,9 @@ const {
   writeFileAtomically,
 } = require('./fileSafety.cjs');
 const {
+  readDocumentOrPackage,
+} = require('./iworkPackage.cjs');
+const {
   createOfflineAssetManager,
 } = require('./offlineCache.cjs');
 const {
@@ -338,21 +341,13 @@ function registerIpcHandlers(updater) {
   ipcMain.handle('sejong:read-file', async (_event, filePath) => {
     const resolved = path.resolve(String(filePath));
     try {
-      const [bytes, stat] = await Promise.all([
-        fsp.readFile(resolved),
-        fsp.stat(resolved),
-      ]);
+      const result = await readDocumentOrPackage(resolved);
       getLogger().log('info', 'sejong:read-file', {
         status: 'success',
         path: resolved,
-        bytes: bytes.byteLength,
+        bytes: result.bytes.byteLength,
       });
-      return {
-        path: resolved,
-        name: path.basename(resolved),
-        bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-        lastModified: Math.floor(stat.mtimeMs),
-      };
+      return result;
     } catch (err) {
       getLogger().log('error', 'sejong:read-file', {
         status: 'error',

@@ -3,6 +3,7 @@ import { useRouter } from 'vue-router';
 import {
   diagramKindFor,
   isHwp,
+  isIwork,
   isOffice,
   toolKindFor,
   viewerKindFor,
@@ -21,9 +22,9 @@ import {
   type RecentFileEntry,
 } from '@/composables/useRecentFiles';
 import { stageScannerFiles } from '@/composables/scannerSession';
-import { stageViewerFiles } from '@/composables/viewerSession';
+import { iworkOpenToken, stageViewerFiles } from '@/composables/viewerSession';
 import { createDesktopFileHandle } from '@/pwa/fileLaunch';
-import { bindFileHandle, handleOf } from '@/utils/fileAccess';
+import { bindFileHandle, handleOf, readFromDisk } from '@/utils/fileAccess';
 
 export function useOpenDocument() {
   const router = useRouter();
@@ -42,7 +43,7 @@ export function useOpenDocument() {
     const file =
       files.find((candidate) =>
         isDesktop
-          ? isHwp(candidate.name) || isOffice(candidate.name)
+          ? isHwp(candidate.name) || isOffice(candidate.name) || isIwork(candidate.name)
           : viewerKindFor(candidate.name) ||
             toolKindFor(candidate.name) ||
             diagramKindFor(candidate.name) ||
@@ -60,6 +61,24 @@ export function useOpenDocument() {
     busy.value = true;
 
     try {
+      if (isIwork(file.name)) {
+        const handle = handleOf(file);
+        const resolvedFile =
+          isDesktop && file.size === 0 && handle
+            ? await readFromDisk(handle)
+            : file;
+        if (isDesktop) {
+          recordRecentFile({
+            name: resolvedFile.name,
+            file: resolvedFile,
+            handle: handleOf(resolvedFile) ?? handle,
+          });
+        }
+        stageViewerFiles('iwork', [resolvedFile]);
+        await router.push({ name: 'iwork-viewer', query: { d: String(iworkOpenToken()) } });
+        return true;
+      }
+
       if (!isDesktop) {
         const viewerKind = viewerKindFor(file.name);
         if (viewerKind) {
@@ -100,8 +119,8 @@ export function useOpenDocument() {
 
       if (!isOffice(file.name)) {
         error.value = isDesktop
-          ? '데스크톱 앱은 오피스(Word·Excel·PPT·PDF·CSV)와 한글(HWP·HWPX) 문서만 지원합니다. 다이어그램·뷰어·도구는 온라인(office.sejong.dev)에서 이용해 주세요.'
-          : '지원하지 않는 형식입니다. 오피스, HWP, 다이어그램, CAD/3D 또는 이미지를 선택해 주세요.';
+          ? '데스크톱 앱은 오피스(Word·Excel·PPT·PDF·CSV), 한글(HWP·HWPX), Apple iWork(Pages·Numbers·Keynote) 문서를 지원합니다. 다이어그램·CAD·3D·스캐너 등은 온라인(office.sejong.dev)에서 이용해 주세요.'
+          : '지원하지 않는 형식입니다. 오피스, HWP, iWork(Pages·Numbers·Keynote), 다이어그램, CAD/3D 또는 이미지를 선택해 주세요.';
         return false;
       }
 

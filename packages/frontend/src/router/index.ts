@@ -79,6 +79,11 @@ const router = createRouter({
       name: 'rhwp-editor',
       component: () => import('@/views/RhwpEditorView.vue'),
     },
+    {
+      path: '/viewer/iwork',
+      name: 'iwork-viewer',
+      component: () => import('@/views/IworkViewerView.vue'),
+    },
     ...webOnlyRoutes,
     {
       path: '/licenses',

@@ -29,7 +29,7 @@ export const APP_NAME = "sejong-office";
 export const APP_DISPLAY_NAME = "Sejong Office";
 
 export type DiagramKind = "excalidraw" | "mermaid" | "drawio";
-export type ViewerKind = "cad" | "model3d" | "illustrator" | "photoshop" | "markdown";
+export type ViewerKind = "cad" | "model3d" | "illustrator" | "photoshop" | "markdown" | "iwork";
 export type ToolKind = "scanner" | "imageedit";
 
 const DIAGRAM_EXTENSION_KIND: Record<string, DiagramKind> = {
@@ -95,10 +95,16 @@ const VIEWER_EXTENSION_KIND: Record<string, ViewerKind> = {
   md: "markdown",
   markdown: "markdown",
   mdown: "markdown",
+  pages: "iwork",
+  numbers: "iwork",
+  key: "iwork",
   ...Object.fromEntries(
     MODEL3D_EXTENSIONS.map((ext) => [ext, "model3d" as const]),
   ),
 };
+
+/** Apple iWork — client-side iwork-viewer (Pages / Numbers / Keynote) */
+export const IWORK_EXTENSIONS = new Set(["pages", "numbers", "key"]);
 
 /** HWP/HWPX — client-side rhwp */
 export const HWP_EXTENSIONS = new Set(["hwp", "hwpx"]);
@@ -127,6 +133,10 @@ export function extensionOf(filename: string): string {
   const idx = filename.lastIndexOf(".");
   if (idx < 0) return "";
   return filename.slice(idx + 1).toLowerCase();
+}
+
+export function isIwork(filename: string): boolean {
+  return IWORK_EXTENSIONS.has(extensionOf(filename));
 }
 
 export function isHwp(filename: string): boolean {

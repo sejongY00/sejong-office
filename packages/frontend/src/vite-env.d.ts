@@ -1,5 +1,10 @@
 /// <reference types="vite/client" />
 
+declare module 'iwork-viewer/worker/iwork.worker.js?url' {
+  const src: string;
+  export default src;
+}
+
 declare const __DESKTOP_ONLY__: boolean;
 declare const __APP_VERSION__: string;
 declare const __APP_UPDATED_AT__: string;
