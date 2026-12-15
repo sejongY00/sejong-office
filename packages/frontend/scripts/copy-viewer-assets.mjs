@@ -113,17 +113,21 @@ await Promise.all(
   ),
 );
 
-const envmapCandidates = resolvePackage(
-  'online-3d-viewer/website/assets/envmaps/fishermans_bastion',
-);
-const envmapDest = path.join(
-  publicDir,
-  'viewer-assets/o3dv/envmaps/fishermans_bastion',
-);
-await mkdir(path.dirname(envmapDest), { recursive: true });
-{
+const ENVMAP_NAMES = [
+  'fishermans_bastion',
+  'citadella',
+  'ice_river',
+  'maskonaive',
+  'park',
+  'teide',
+];
+for (const name of ENVMAP_NAMES) {
+  const envmapDest = path.join(publicDir, 'viewer-assets/o3dv/envmaps', name);
+  await mkdir(path.dirname(envmapDest), { recursive: true });
   let copied = false;
-  for (const candidate of envmapCandidates) {
+  for (const candidate of resolvePackage(
+    `online-3d-viewer/website/assets/envmaps/${name}`,
+  )) {
     try {
       await cp(candidate, envmapDest, { recursive: true });
       copied = true;
@@ -133,7 +137,7 @@ await mkdir(path.dirname(envmapDest), { recursive: true });
     }
   }
   if (!copied) {
-    throw new Error('Missing Online3DViewer envmap assets');
+    throw new Error(`Missing Online3DViewer envmap assets: ${name}`);
   }
 }
 

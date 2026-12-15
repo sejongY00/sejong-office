@@ -8,17 +8,54 @@ import type {
   ModelPropertyGroup,
   ModelStats,
   ModelTreeNode,
+  ScenePreset,
+  ScenePresetId,
 } from './types';
 import { EXPORT_OPTIONS } from './types';
 
-export const O3DV_ENV_MAP = [
-  '/viewer-assets/o3dv/envmaps/fishermans_bastion/posx.jpg',
-  '/viewer-assets/o3dv/envmaps/fishermans_bastion/negx.jpg',
-  '/viewer-assets/o3dv/envmaps/fishermans_bastion/posy.jpg',
-  '/viewer-assets/o3dv/envmaps/fishermans_bastion/negy.jpg',
-  '/viewer-assets/o3dv/envmaps/fishermans_bastion/posz.jpg',
-  '/viewer-assets/o3dv/envmaps/fishermans_bastion/negz.jpg',
-] as const;
+const ENVMAP_FACES = ['posx', 'negx', 'posy', 'negy', 'posz', 'negz'];
+
+function envMapUrls(name: string): string[] {
+  return ENVMAP_FACES.map(
+    (face) => `/viewer-assets/o3dv/envmaps/${name}/${face}.jpg`,
+  );
+}
+
+export const SCENE_PRESETS: readonly ScenePreset[] = [
+  { id: 'studio', label: '스튜디오', kind: 'room' },
+  {
+    id: 'fishermans_bastion',
+    label: '어부의 요새',
+    kind: 'cube',
+    urls: envMapUrls('fishermans_bastion'),
+  },
+  {
+    id: 'citadella',
+    label: '시타델라',
+    kind: 'cube',
+    urls: envMapUrls('citadella'),
+  },
+  {
+    id: 'ice_river',
+    label: '얼음 강',
+    kind: 'cube',
+    urls: envMapUrls('ice_river'),
+  },
+  {
+    id: 'maskonaive',
+    label: '마스코나이브',
+    kind: 'cube',
+    urls: envMapUrls('maskonaive'),
+  },
+  { id: 'park', label: '공원', kind: 'cube', urls: envMapUrls('park') },
+  { id: 'teide', label: '테이데', kind: 'cube', urls: envMapUrls('teide') },
+  { id: 'plain-light', label: '밝은 단색', kind: 'plain-light' },
+  { id: 'plain-dark', label: '어두운 단색', kind: 'plain-dark' },
+];
+
+export function scenePresetById(id: ScenePresetId): ScenePreset {
+  return SCENE_PRESETS.find((preset) => preset.id === id) ?? SCENE_PRESETS[0];
+}
 
 const PRIMARY_EXTENSIONS = new Set<string>(
   MODEL3D_EXTENSIONS.filter((ext) => ext !== 'zip'),
@@ -148,14 +185,14 @@ export function exportOptionById(id: ExportFormatId): ExportOption {
 export function exportModel(
   model: OV.Model,
   option: ExportOption,
-  visibleKeys: ReadonlySet<string> | null,
+  hiddenKeys: ReadonlySet<string> | null,
 ): Promise<OV.ExportedFile[]> {
   return new Promise((resolve, reject) => {
     const exporter = new OV.Exporter();
     const settings = new OV.ExporterSettings({});
-    if (visibleKeys) {
+    if (hiddenKeys) {
       settings.isMeshVisible = (id: OV.MeshInstanceId) =>
-        visibleKeys.has(id.GetKey());
+        !hiddenKeys.has(id.GetKey());
     }
     exporter.Export(
       model,

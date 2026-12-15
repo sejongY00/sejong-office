@@ -44,6 +44,8 @@ export default defineConfig(({ mode }) => {
       alias: {
         '@': path.resolve(__dirname, 'src'),
       },
+      // online-3d-viewer ships its own three copy; one instance keeps instanceof checks valid.
+      dedupe: ['three'],
     },
     optimizeDeps: {
       exclude: ['ppu-paddle-ocr', 'onnxruntime-web', 'iwork-viewer'],

@@ -1,19 +1,10 @@
 <script setup lang="ts">
-import {
-  BufferGeometry,
-  Float32BufferAttribute,
-  Line,
-  LineBasicMaterial,
-  Mesh,
-  MeshBasicMaterial,
-  Object3D,
-  SphereGeometry,
-  Vector3,
-} from 'three';
+import type { Object3D } from 'three';
 import {
   nextTick,
   onActivated,
   onBeforeUnmount,
+  onDeactivated,
   onMounted,
   ref,
   watch,
@@ -21,36 +12,53 @@ import {
 import type { SystemTheme } from '@/composables/useSystemTheme';
 import {
   importErrorMessage,
-  O3DV_ENV_MAP,
-  OV,
-  summarizeModel,
-  treeFromModel,
-} from '@/integrations/model3d/o3dv';
-import type {
-  ModelPropertyGroup,
-  ModelStats,
-  ModelTreeNode,
-} from '@/integrations/model3d/types';
-import {
   meshInstancePropertyGroups,
   modelPropertyGroups,
+  OV,
+  scenePresetById,
+  summarizeModel,
+  treeFromModel,
 } from '@/integrations/model3d/o3dv';
 import {
   createPointCloudFromPly,
   isNoFacesImportError,
   isPlyFileName,
 } from '@/integrations/model3d/pointCloudPly';
+import { analyzeModelForPrint } from '@/integrations/model3d/printCheck';
+import type { ModelPrintReport } from '@/integrations/model3d/printCheck';
+import type {
+  CameraPresetId,
+  LightingSettings,
+  MeasureResult,
+  ModelPropertyGroup,
+  ModelStats,
+  ModelTreeNode,
+  ProjectionMode,
+  RenderMode,
+  ScenePresetId,
+  SectionSettings,
+  UpAxis,
+} from '@/integrations/model3d/types';
+import { ThreeModelViewerEngine } from '@/integrations/model3d/viewerEngine';
 
 const props = defineProps<{
   files: readonly File[];
   theme: SystemTheme;
+  renderMode: RenderMode;
   edges: boolean;
-  projection: 'perspective' | 'orthographic';
-  upAxis: 'y' | 'z';
+  projection: ProjectionMode;
+  upAxis: UpAxis;
   measureMode: boolean;
   hiddenKeys: ReadonlySet<string>;
   hiddenVersion: number;
   selectedKey: string | null;
+  modelColor: string | null;
+  backgroundColor: string | null;
+  scenePreset: ScenePresetId;
+  lighting: LightingSettings;
+  gridVisible: boolean;
+  section: SectionSettings;
+  spin: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -60,16 +68,18 @@ const emit = defineEmits<{
     tree: ModelTreeNode,
     modelGroups: ModelPropertyGroup[],
     missingFiles: string[],
+    size: { x: number; y: number; z: number },
+    pointCloud: boolean,
   ];
   error: [message: string];
   selectMainFile: [fileNames: string[], select: (index: number) => void];
   select: [key: string | null, groups: ModelPropertyGroup[]];
-  measure: [distance: number | null];
+  measure: [result: MeasureResult | null, pointCount: number];
 }>();
 
 const host = ref<HTMLElement | null>(null);
 
-let viewer: OV.Viewer | null = null;
+let engine: ThreeModelViewerEngine | null = null;
 let loader: OV.ThreeModelLoader | null = null;
 let model: OV.Model | null = null;
 let pointCloudMode = false;
@@ -77,116 +87,14 @@ let pointCloudGroups: ModelPropertyGroup[] = [];
 let canvas: HTMLCanvasElement | null = null;
 let resizeObserver: ResizeObserver | null = null;
 let loadSequence = 0;
-let measurePoints: Vector3[] = [];
-let measureObjects: Object3D[] = [];
 
 function resize() {
-  if (!viewer || !host.value) return;
-  viewer.Resize(
-    Math.max(1, host.value.clientWidth),
-    Math.max(1, host.value.clientHeight),
-  );
-}
-
-function applyTheme(theme: SystemTheme) {
-  if (!viewer) return;
-  if (theme === 'dark') {
-    viewer.SetBackgroundColor(new OV.RGBAColor(22, 26, 29, 255));
-  } else {
-    viewer.SetBackgroundColor(new OV.RGBAColor(242, 242, 242, 255));
-  }
-}
-
-function applyEnvironment() {
-  if (!viewer) return;
-  viewer.SetEnvironmentMapSettings(
-    new OV.EnvironmentSettings([...O3DV_ENV_MAP], false),
-  );
-}
-
-function applyEdges(enabled: boolean) {
-  if (!viewer || pointCloudMode) return;
-  viewer.SetEdgeSettings(
-    new OV.EdgeSettings(enabled, new OV.RGBColor(0, 0, 0), 15),
-  );
-}
-
-function applyProjection(mode: 'perspective' | 'orthographic') {
-  if (!viewer) return;
-  viewer.SetProjectionMode(
-    mode === 'orthographic'
-      ? OV.ProjectionMode.Orthographic
-      : OV.ProjectionMode.Perspective,
-  );
-}
-
-function applyUp(axis: 'y' | 'z') {
-  if (!viewer) return;
-  viewer.SetUpVector(axis === 'z' ? OV.Direction.Z : OV.Direction.Y, true);
-}
-
-function fitCamera() {
-  if (!viewer || (!model && !pointCloudMode)) return;
-  const sphere = viewer.GetBoundingSphere(() => true);
-  if (!sphere) return;
-  viewer.AdjustClippingPlanesToSphere(sphere);
-  viewer.FitSphereToWindow(sphere, true);
-}
-
-function clearMeasure() {
-  measurePoints = [];
-  measureObjects = [];
-  viewer?.ClearExtra();
-  emit('measure', null);
-}
-
-function addMeasureMarker(point: Vector3, color: number) {
-  if (!viewer) return;
-  const geometry = new SphereGeometry(Math.max(point.length() * 0.008, 0.01), 16, 16);
-  const material = new MeshBasicMaterial({ color });
-  const mesh = new Mesh(geometry, material);
-  mesh.position.copy(point);
-  viewer.AddExtraObject(mesh);
-  measureObjects.push(mesh);
-}
-
-function addMeasureLine(a: Vector3, b: Vector3) {
-  if (!viewer) return;
-  const geometry = new BufferGeometry();
-  geometry.setAttribute(
-    'position',
-    new Float32BufferAttribute([a.x, a.y, a.z, b.x, b.y, b.z], 3),
-  );
-  const line = new Line(
-    geometry,
-    new LineBasicMaterial({ color: 0xe53935 }),
-  );
-  viewer.AddExtraObject(line);
-  measureObjects.push(line);
-}
-
-function applyVisibility() {
-  if (!viewer || pointCloudMode) return;
-  viewer.SetMeshesVisibility((userData: {
-    originalMeshInstance?: OV.MeshInstance;
-  }) => {
-    const key = userData.originalMeshInstance?.GetId()?.GetKey();
-    if (!key) return true;
-    return !props.hiddenKeys.has(key);
-  });
-}
-
-function applyHighlight() {
-  if (!viewer || pointCloudMode) return;
-  viewer.SetMeshesHighlight(new OV.RGBColor(255, 200, 0), (userData: {
-    originalMeshInstance?: OV.MeshInstance;
-  }) => {
-    const key = userData.originalMeshInstance?.GetId()?.GetKey();
-    return Boolean(key && key === props.selectedKey);
-  });
+  if (!engine || !host.value) return;
+  engine.resize(host.value.clientWidth, host.value.clientHeight);
 }
 
 function selectByKey(key: string | null) {
+  engine?.selectByKey(key);
   if (pointCloudMode) {
     emit('select', null, pointCloudGroups);
     return;
@@ -201,91 +109,56 @@ function selectByKey(key: string | null) {
   emit('select', key, groups);
 }
 
-function onMouseClick(_button: number, mouseCoords: { x: number; y: number }) {
-  if (!viewer || (!model && !pointCloudMode)) return;
-
-  if (props.measureMode) {
-    if (pointCloudMode) return;
-    const hit = viewer.GetMeshIntersectionUnderMouse(
-      OV.IntersectionMode.MeshOnly,
-      mouseCoords,
-    );
-    if (!hit?.point) return;
-    const point = new Vector3(hit.point.x, hit.point.y, hit.point.z);
-    if (measurePoints.length >= 2) clearMeasure();
-    measurePoints.push(point);
-    addMeasureMarker(point, measurePoints.length === 1 ? 0x1e88e5 : 0xe53935);
-    if (measurePoints.length === 2) {
-      addMeasureLine(measurePoints[0], measurePoints[1]);
-      emit(
-        'measure',
-        OV.CoordDistance3D(
-          new OV.Coord3D(
-            measurePoints[0].x,
-            measurePoints[0].y,
-            measurePoints[0].z,
-          ),
-          new OV.Coord3D(
-            measurePoints[1].x,
-            measurePoints[1].y,
-            measurePoints[1].z,
-          ),
-        ),
-      );
-    }
-    return;
-  }
-
-  if (pointCloudMode) {
-    selectByKey(null);
-    return;
-  }
-
-  const userData = viewer.GetMeshUserDataUnderMouse(
-    OV.IntersectionMode.MeshOnly,
-    mouseCoords,
-  );
-  const key = userData?.originalMeshInstance?.GetId()?.GetKey() ?? null;
-  selectByKey(key);
+function mountObject(object: Object3D) {
+  if (!engine) return;
+  engine.setHiddenKeys(props.hiddenKeys);
+  engine.setModel(object);
 }
 
 async function loadPointCloudPly(file: File, sequence: number) {
   emit('progress', 0.4, '포인트 클라우드 읽는 중');
   const result = await createPointCloudFromPly(file);
-  if (sequence !== loadSequence || !viewer) return;
+  if (sequence !== loadSequence || !engine) return;
   pointCloudMode = true;
   pointCloudGroups = result.groups;
   model = null;
-  viewer.Clear();
-  viewer.SetMainObject(result.object);
-  applyProjection(props.projection);
-  applyUp(props.upAxis);
+  mountObject(result.object);
   void nextTick(() => {
-    if (sequence !== loadSequence) return;
-    fitCamera();
+    if (sequence !== loadSequence || !engine) return;
     emit('progress', 1, '포인트 클라우드 준비 완료');
-    emit('loaded', result.stats, result.tree, result.groups, []);
+    emit(
+      'loaded',
+      result.stats,
+      result.tree,
+      result.groups,
+      [],
+      engine.getSize(),
+      true,
+    );
     selectByKey(null);
   });
 }
 
 async function load(files: readonly File[]) {
   const sequence = ++loadSequence;
-  if (!viewer || !loader) return;
-  clearMeasure();
+  if (!engine) return;
+  // A previous load may still be running or waiting on the main-file prompt.
+  loader?.Destroy();
+  const activeLoader = new OV.ThreeModelLoader();
+  loader = activeLoader;
+  engine.setModel(null);
   model = null;
   pointCloudMode = false;
   pointCloudGroups = [];
-  viewer.Clear();
   if (!files.length) return;
 
   const inputFiles = OV.InputFilesFromFileObjects([...files]);
   const settings = new OV.ImportSettings();
 
-  loader.LoadModel(inputFiles, settings, {
+  activeLoader.LoadModel(inputFiles, settings, {
     onLoadStart: () => emit('progress', 0.05, '모델 준비 중'),
     onFileListProgress: (current: number, total: number) => {
-      emit('progress', total ? current / total * 0.35 : 0.2, `파일 ${current}/${total}`);
+      emit('progress', total ? (current / total) * 0.35 : 0.2, `파일 ${current}/${total}`);
     },
     onFileLoadProgress: (current: number, total: number) => {
       emit(
@@ -299,20 +172,15 @@ async function load(files: readonly File[]) {
       emit('selectMainFile', fileNames, selectFile);
     },
     onVisualizationStart: () => emit('progress', 0.8, '시각화 중'),
-    onTextureLoaded: () => viewer?.Render(),
+    onTextureLoaded: () => engine?.requestRender(),
     onModelFinished: (importResult: OV.ImportResult, threeObject: unknown) => {
-      if (sequence !== loadSequence) return;
+      if (sequence !== loadSequence || !engine) return;
       pointCloudMode = false;
       pointCloudGroups = [];
-      viewer?.SetMainObject(threeObject);
       model = importResult.model;
-      applyVisibility();
-      applyHighlight();
-      applyEdges(props.edges);
-      applyProjection(props.projection);
-      applyUp(props.upAxis);
+      mountObject(threeObject as Object3D);
       void nextTick(() => {
-        fitCamera();
+        if (sequence !== loadSequence || !engine) return;
         emit('progress', 1, '모델 준비 완료');
         emit(
           'loaded',
@@ -320,6 +188,8 @@ async function load(files: readonly File[]) {
           treeFromModel(importResult.model),
           modelPropertyGroups(importResult.model),
           importResult.missingFiles ?? [],
+          engine.getSize(),
+          false,
         );
         selectByKey(null);
       });
@@ -345,17 +215,37 @@ async function load(files: readonly File[]) {
   });
 }
 
+function fitCamera() {
+  engine?.fitCamera();
+}
+
+function resetView() {
+  engine?.setCameraPreset('iso');
+}
+
+function setCameraPreset(preset: CameraPresetId) {
+  engine?.setCameraPreset(preset);
+}
+
+function clearMeasure() {
+  engine?.clearMeasure();
+}
+
 function screenshot() {
-  if (!viewer || !host.value) return null;
-  return viewer.GetImageAsDataUrl(
-    Math.max(1, host.value.clientWidth * 2),
-    Math.max(1, host.value.clientHeight * 2),
-    false,
-  );
+  return engine?.screenshot() ?? null;
 }
 
 function getModel() {
   return model;
+}
+
+function analyzePrint(): ModelPrintReport | null {
+  const content = engine?.getContent();
+  return content ? analyzeModelForPrint(content) : null;
+}
+
+function syncBackground() {
+  engine?.setBackgroundColor(props.backgroundColor, props.theme);
 }
 
 watch(
@@ -364,60 +254,87 @@ watch(
     void load(files);
   },
 );
-
+watch(() => [props.theme, props.backgroundColor], syncBackground);
 watch(
-  () => props.theme,
-  (theme) => applyTheme(theme),
+  () => props.renderMode,
+  (value) => engine?.setRenderMode(value),
 );
-
 watch(
   () => props.edges,
-  (value) => applyEdges(value),
+  (value) => engine?.setEdges(value),
 );
-
 watch(
   () => props.projection,
-  (value) => applyProjection(value),
+  (value) => engine?.setProjection(value),
 );
-
 watch(
   () => props.upAxis,
-  (value) => applyUp(value),
+  (value) => engine?.setUpAxis(value),
 );
-
 watch(
   () => props.measureMode,
-  (enabled) => {
-    if (!enabled) clearMeasure();
-  },
+  (enabled) => engine?.setMeasureMode(enabled),
 );
-
 watch(
   () => props.hiddenVersion,
-  () => applyVisibility(),
+  () => engine?.setHiddenKeys(props.hiddenKeys),
 );
-
 watch(
   () => props.selectedKey,
-  () => applyHighlight(),
+  (key) => engine?.selectByKey(key),
+);
+watch(
+  () => props.modelColor,
+  (value) => engine?.setModelColor(value),
+);
+watch(
+  () => props.scenePreset,
+  (id) => {
+    void engine?.setScenePreset(scenePresetById(id));
+  },
+);
+watch(
+  () => ({ ...props.lighting }),
+  (value) => engine?.setLighting(value),
+);
+watch(
+  () => props.gridVisible,
+  (value) => engine?.setGridVisible(value),
+);
+watch(
+  () => ({ ...props.section }),
+  (value) => engine?.setSection(value),
+);
+watch(
+  () => props.spin,
+  (value) => engine?.setSpin(value),
 );
 
 onMounted(() => {
   if (!host.value) return;
   canvas = document.createElement('canvas');
-  canvas.style.display = 'block';
-  canvas.style.width = '100%';
-  canvas.style.height = '100%';
+  canvas.className = 'model-canvas__surface';
+  canvas.tabIndex = 0;
+  canvas.setAttribute('role', 'img');
+  canvas.setAttribute('aria-label', '3D 모델 보기 영역');
   host.value.append(canvas);
 
-  viewer = new OV.Viewer();
-  viewer.Init(canvas);
-  loader = new OV.ThreeModelLoader();
-  applyTheme(props.theme);
-  applyEnvironment();
-  applyEdges(props.edges);
-  applyProjection(props.projection);
-  viewer.SetMouseClickHandler(onMouseClick);
+  engine = new ThreeModelViewerEngine(canvas, {
+    select: (key) => selectByKey(key),
+    measure: (result, count) => emit('measure', result, count),
+  });
+  engine.setBackgroundColor(props.backgroundColor, props.theme);
+  engine.setRenderMode(props.renderMode);
+  engine.setEdges(props.edges);
+  engine.setModelColor(props.modelColor);
+  engine.setLighting(props.lighting);
+  engine.setGridVisible(props.gridVisible);
+  engine.setSection(props.section);
+  engine.setSpin(props.spin);
+  engine.setProjection(props.projection);
+  engine.setUpAxis(props.upAxis);
+  engine.setMeasureMode(props.measureMode);
+  void engine.setScenePreset(scenePresetById(props.scenePreset));
 
   resizeObserver = new ResizeObserver(resize);
   resizeObserver.observe(host.value);
@@ -426,48 +343,37 @@ onMounted(() => {
 });
 
 onActivated(() => {
+  engine?.resume();
   resize();
-  viewer?.Render();
+  engine?.requestRender();
 });
+
+onDeactivated(() => engine?.pause());
 
 onBeforeUnmount(() => {
   loadSequence += 1;
   resizeObserver?.disconnect();
-  clearMeasure();
   loader?.Destroy();
-  viewer?.Destroy();
+  engine?.dispose();
   canvas?.remove();
   loader = null;
-  viewer = null;
+  engine = null;
   canvas = null;
   model = null;
 });
 
 defineExpose({
   fitCamera,
+  resetView,
+  setCameraPreset,
   screenshot,
   getModel,
+  analyzePrint,
   clearMeasure,
   selectByKey,
 });
 </script>
 
 <template>
-  <div ref="host" class="model-canvas" aria-label="3D 모델 뷰어" />
+  <div ref="host" class="model-canvas" />
 </template>
-
-<style scoped>
-.model-canvas {
-  width: 100%;
-  height: 100%;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.model-canvas :deep(canvas) {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-</style>

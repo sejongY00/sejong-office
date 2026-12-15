@@ -1,34 +1,53 @@
 <script setup lang="ts">
 import {
   computed,
+  nextTick,
   onActivated,
+  onBeforeUnmount,
+  onDeactivated,
   onMounted,
   reactive,
   ref,
+  watch,
 } from 'vue';
 import { useRouter } from 'vue-router';
 import AppShell from '@/components/AppShell.vue';
-import EditorToolbar from '@/components/EditorToolbar.vue';
 import Model3DCanvas from '@/components/model3d/Model3DCanvas.vue';
-import ModelTreeItem from '@/components/model3d/ModelTreeItem.vue';
+import Model3DIcon from '@/components/model3d/Model3DIcon.vue';
+import Model3DInfoPanel from '@/components/model3d/Model3DInfoPanel.vue';
+import Model3DPrintPanel from '@/components/model3d/Model3DPrintPanel.vue';
+import Model3DToolbar from '@/components/model3d/Model3DToolbar.vue';
+import '@/components/model3d/model3d.css';
 import { MODEL3D_EXTENSIONS } from '@/config/app';
 import { consumeViewerFiles } from '@/composables/viewerSession';
 import { useFileDropZone } from '@/composables/useFileDropZone';
 import { usePageTitle } from '@/composables/usePageTitle';
 import { useSystemTheme } from '@/composables/useSystemTheme';
+import { formatNumber } from '@/integrations/model3d/format';
 import {
   downloadExportedFiles,
   exportModel,
   exportOptionById,
   findPrimaryModelFile,
 } from '@/integrations/model3d/o3dv';
+import type { ModelPrintReport } from '@/integrations/model3d/printCheck';
 import type {
   ExportFormatId,
+  LightingSettings,
+  MeasureResult,
   ModelPropertyGroup,
   ModelStats,
   ModelTreeNode,
+  ProjectionMode,
+  RenderMode,
+  ScenePresetId,
+  SectionSettings,
+  UpAxis,
 } from '@/integrations/model3d/types';
-import { EXPORT_OPTIONS } from '@/integrations/model3d/types';
+import {
+  DEFAULT_LIGHTING,
+  DEFAULT_SECTION,
+} from '@/integrations/model3d/types';
 import { downloadBlob } from '@/utils/downloadBlob';
 
 defineOptions({ name: 'Model3DViewerView' });
@@ -47,9 +66,14 @@ const ACCEPT = [
   '.tiff',
 ].join(',');
 
+const FORMAT_SUMMARY =
+  'OBJ, STL, PLY, GLB, GLTF, FBX, 3DS, 3MF, DAE, STEP, IGES, IFC, 3DM, ZIP 등';
+
 const router = useRouter();
 const fileInput = ref<HTMLInputElement | null>(null);
+const toolbar = ref<InstanceType<typeof Model3DToolbar> | null>(null);
 const canvas = ref<InstanceType<typeof Model3DCanvas> | null>(null);
+const dialogPanel = ref<HTMLElement | null>(null);
 const files = ref<File[]>([]);
 const filename = ref('3D 모델');
 const loading = ref(false);
@@ -59,17 +83,35 @@ const error = ref('');
 const notice = ref('');
 const stats = ref<ModelStats | null>(null);
 const tree = ref<ModelTreeNode | null>(null);
+const modelSize = ref({ x: 0, y: 0, z: 0 });
+const pointCloud = ref(false);
 const modelGroups = ref<ModelPropertyGroup[]>([]);
 const selectionGroups = ref<ModelPropertyGroup[]>([]);
 const selectedKey = ref<string | null>(null);
 const hiddenKeys = reactive(new Set<string>());
 const hiddenVersion = ref(0);
+
+const renderMode = ref<RenderMode>('solid');
 const edges = ref(false);
-const projection = ref<'perspective' | 'orthographic'>('perspective');
-const upAxis = ref<'y' | 'z'>('y');
+const gridVisible = ref(false);
+const spin = ref(false);
+const projection = ref<ProjectionMode>('perspective');
+const upAxis = ref<UpAxis>('y');
+const modelColor = ref<string | null>(null);
+const backgroundColor = ref<string | null>(null);
+const scenePreset = ref<ScenePresetId>('studio');
+const lighting = ref<LightingSettings>({ ...DEFAULT_LIGHTING });
+const section = ref<SectionSettings>({ ...DEFAULT_SECTION });
+
 const measureMode = ref(false);
-const measureDistance = ref<number | null>(null);
-const exportOpen = ref(false);
+const measureResult = ref<MeasureResult | null>(null);
+const measurePointCount = ref(0);
+
+const infoOpen = ref(false);
+const printOpen = ref(false);
+const printReport = ref<ModelPrintReport | null>(null);
+const printBusy = ref(false);
+
 const exportBusy = ref(false);
 const mainFilePrompt = ref<{
   names: string[];
@@ -85,13 +127,31 @@ const propertyGroups = computed(() =>
   selectedKey.value ? selectionGroups.value : modelGroups.value,
 );
 
+const hasModel = computed(() => Boolean(stats.value));
+
+const measureHint = computed(() =>
+  measurePointCount.value === 0
+    ? '메시 위의 첫 번째 점을 클릭하세요.'
+    : '두 번째 점을 클릭하세요.',
+);
+
+const measureRows = computed(() => {
+  const result = measureResult.value;
+  if (!result) return [];
+  return [
+    { name: '거리', value: formatNumber(result.distance, 4) },
+    { name: 'ΔX', value: formatNumber(result.dx, 4) },
+    { name: 'ΔY', value: formatNumber(result.dy, 4) },
+    { name: 'ΔZ', value: formatNumber(result.dz, 4) },
+  ];
+});
+
 usePageTitle(filename, { faviconKind: 'model3d' });
 
 function applyFiles(nextFiles: File[]) {
   const primary = findPrimaryModelFile(nextFiles);
   if (!primary) {
-    error.value =
-      '지원하는 3D 모델 파일(또는 ZIP)을 선택해 주세요.';
+    error.value = '지원하는 3D 모델 파일(또는 ZIP)을 선택해 주세요.';
     return;
   }
   files.value = [...nextFiles];
@@ -108,8 +168,12 @@ function applyFiles(nextFiles: File[]) {
   hiddenKeys.clear();
   hiddenVersion.value = 0;
   measureMode.value = false;
-  measureDistance.value = null;
-  exportOpen.value = false;
+  measureResult.value = null;
+  measurePointCount.value = 0;
+  pointCloud.value = false;
+  mainFilePrompt.value = null;
+  section.value = { ...section.value, enabled: false };
+  printReport.value = null;
   const totalBytes = nextFiles.reduce((sum, file) => sum + file.size, 0);
   notice.value =
     totalBytes > 400 * 1024 * 1024
@@ -136,13 +200,8 @@ function onFilesSelected(event: Event) {
   if (selected.length) applyFiles(selected);
 }
 
-const {
-  dropActive,
-  onDragEnter,
-  onDragOver,
-  onDragLeave,
-  onDrop,
-} = useFileDropZone(applyFiles);
+const { dropActive, onDragEnter, onDragOver, onDragLeave, onDrop } =
+  useFileDropZone(applyFiles);
 
 function onProgress(value: number, label: string) {
   progress.value = value;
@@ -155,15 +214,27 @@ function onLoaded(
   nextTree: ModelTreeNode,
   groups: ModelPropertyGroup[],
   missingFiles: string[],
+  size: { x: number; y: number; z: number },
+  isPointCloud: boolean,
 ) {
   stats.value = nextStats;
+  pointCloud.value = isPointCloud;
+  if (isPointCloud) {
+    // Faces, edges, measuring and print checks do not apply to bare points.
+    renderMode.value = 'solid';
+    edges.value = false;
+    measureMode.value = false;
+    printOpen.value = false;
+  }
   tree.value = nextTree;
   modelGroups.value = groups;
+  modelSize.value = size;
   loading.value = false;
   progress.value = 1;
   if (missingFiles.length) {
     notice.value = `누락된 보조 파일: ${missingFiles.join(', ')}`;
   }
+  if (printOpen.value) void runPrintAnalysis();
 }
 
 function onError(message: string) {
@@ -173,6 +244,17 @@ function onError(message: string) {
 
 function onSelectMainFile(names: string[], select: (index: number) => void) {
   mainFilePrompt.value = { names, select };
+  void nextTick(() => dialogPanel.value?.querySelector('button')?.focus());
+}
+
+function cancelMainFile() {
+  if (!mainFilePrompt.value) return;
+  mainFilePrompt.value = null;
+  loading.value = false;
+  progress.value = 0;
+  // The loader is still waiting for a choice, so drop the half-opened file.
+  files.value = [];
+  filename.value = '3D 모델';
 }
 
 function chooseMainFile(index: number) {
@@ -195,21 +277,44 @@ function onToggleVisible(key: string) {
   hiddenVersion.value += 1;
 }
 
-function onMeasure(distance: number | null) {
-  measureDistance.value = distance;
+function onMeasure(result: MeasureResult | null, pointCount: number) {
+  measureResult.value = result;
+  measurePointCount.value = pointCount;
 }
 
-function toggleMeasure() {
-  measureMode.value = !measureMode.value;
-  if (!measureMode.value) {
-    canvas.value?.clearMeasure();
-    measureDistance.value = null;
-  }
+watch(measureMode, (enabled) => {
+  if (enabled) return;
+  measureResult.value = null;
+  measurePointCount.value = 0;
+});
+
+async function runPrintAnalysis() {
+  if (!hasModel.value) return;
+  printBusy.value = true;
+  printReport.value = null;
+  // Let the busy message paint before the synchronous analysis starts.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  printReport.value = canvas.value?.analyzePrint() ?? null;
+  printBusy.value = false;
 }
+
+// Info and print share the top-right slot, so only one is open at a time.
+watch(infoOpen, (open) => {
+  if (open) printOpen.value = false;
+});
+
+watch(printOpen, (open) => {
+  if (!open) return;
+  infoOpen.value = false;
+  if (!printReport.value && !printBusy.value) void runPrintAnalysis();
+});
 
 async function onScreenshot() {
   const dataUrl = canvas.value?.screenshot();
-  if (!dataUrl) return;
+  if (!dataUrl) {
+    error.value = '스크린샷을 만들지 못했습니다. 창 크기를 줄여 다시 시도해 주세요.';
+    return;
+  }
   const response = await fetch(dataUrl);
   downloadBlob(await response.blob(), `${baseName()}.png`);
 }
@@ -220,7 +325,10 @@ function baseName() {
 
 async function onExport(id: ExportFormatId) {
   const model = canvas.value?.getModel();
-  if (!model) return;
+  if (!model) {
+    error.value = '이 모델은 해당 형식으로 내보낼 수 없습니다.';
+    return;
+  }
   exportBusy.value = true;
   error.value = '';
   try {
@@ -231,7 +339,6 @@ async function onExport(id: ExportFormatId) {
       hiddenKeys.size ? hiddenKeys : null,
     );
     await downloadExportedFiles(exported, baseName(), option);
-    exportOpen.value = false;
   } catch (reason) {
     error.value =
       reason instanceof Error ? reason.message : '내보내기에 실패했습니다.';
@@ -243,504 +350,267 @@ async function onExport(id: ExportFormatId) {
 function onClose() {
   void router.push({ name: 'home' });
 }
+
+function isTypingTarget(target: EventTarget | null) {
+  const element = target as HTMLElement | null;
+  if (!element) return false;
+  return (
+    element.isContentEditable ||
+    ['INPUT', 'SELECT', 'TEXTAREA'].includes(element.tagName)
+  );
+}
+
+function onKeydown(event: KeyboardEvent) {
+  if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) {
+    return;
+  }
+  if (event.key === 'Escape' && mainFilePrompt.value) {
+    cancelMainFile();
+    return;
+  }
+  if (isTypingTarget(event.target)) return;
+
+  if (event.key === 'Escape') {
+    if (toolbar.value?.closeMenu()) return;
+    if (measureMode.value) measureMode.value = false;
+    else if (printOpen.value) printOpen.value = false;
+    else if (infoOpen.value) infoOpen.value = false;
+    return;
+  }
+  if (!hasModel.value || mainFilePrompt.value) return;
+
+  switch (event.key.toLowerCase()) {
+    case 'm':
+      measureMode.value = !measureMode.value;
+      break;
+    case 's':
+      void onScreenshot();
+      break;
+    case 'r':
+      canvas.value?.resetView();
+      break;
+    case 'g':
+      gridVisible.value = !gridVisible.value;
+      break;
+    default:
+      return;
+  }
+  event.preventDefault();
+}
+
+function startShortcuts() {
+  window.addEventListener('keydown', onKeydown);
+}
+
+function stopShortcuts() {
+  window.removeEventListener('keydown', onKeydown);
+}
+
+onMounted(startShortcuts);
+onActivated(startShortcuts);
+onDeactivated(stopShortcuts);
+onBeforeUnmount(stopShortcuts);
 </script>
 
 <template>
   <AppShell :editor="true">
     <div
-      class="model-page"
+      class="model-viewer-root"
       :class="{ 'is-drop-active': dropActive }"
       @dragenter="onDragEnter"
       @dragover="onDragOver"
       @dragleave="onDragLeave"
       @drop="onDrop"
     >
-      <EditorToolbar
+      <Model3DToolbar
+        ref="toolbar"
+        v-model:render-mode="renderMode"
+        v-model:edges="edges"
+        v-model:grid-visible="gridVisible"
+        v-model:spin="spin"
+        v-model:measure-mode="measureMode"
+        v-model:projection="projection"
+        v-model:up-axis="upAxis"
+        v-model:model-color="modelColor"
+        v-model:background-color="backgroundColor"
+        v-model:scene-preset="scenePreset"
+        v-model:lighting="lighting"
+        v-model:section="section"
+        v-model:info-open="infoOpen"
+        v-model:print-open="printOpen"
         :filename="filename"
-        :show-save="Boolean(stats)"
+        :has-model="hasModel"
+        :point-cloud="pointCloud"
         :busy="loading || exportBusy"
         @open="onOpen"
-        @save="exportOpen = !exportOpen"
-        @close="onClose"
+        @reset="canvas?.resetView()"
+        @camera-preset="canvas?.setCameraPreset($event)"
+        @capture="onScreenshot"
+        @export="onExport"
+        @home="onClose"
       />
       <input
         ref="fileInput"
-        class="sr-only"
+        class="v3d-sr-only"
         type="file"
         :accept="ACCEPT"
         multiple
+        tabindex="-1"
+        aria-label="3D 모델 파일 선택"
         @change="onFilesSelected"
       />
 
-      <p v-if="error" class="viewer-message viewer-message--error" role="alert">
+      <p v-if="error" class="v3d-message v3d-message--error" role="alert">
         {{ error }}
       </p>
-      <p v-else-if="notice" class="viewer-message">{{ notice }}</p>
+      <p v-else-if="notice" class="v3d-message" role="status">{{ notice }}</p>
 
-      <div v-if="exportOpen" class="export-bar">
-        <span>내보내기 형식</span>
-        <button
-          v-for="option in EXPORT_OPTIONS"
-          :key="option.id"
-          type="button"
-          :disabled="exportBusy"
-          @click="onExport(option.id)"
+      <main class="v3d-viewport">
+        <Model3DCanvas
+          v-if="files.length"
+          ref="canvas"
+          :files="files"
+          :theme="theme"
+          :render-mode="renderMode"
+          :edges="edges"
+          :projection="projection"
+          :up-axis="upAxis"
+          :measure-mode="measureMode"
+          :hidden-keys="hiddenKeys"
+          :hidden-version="hiddenVersion"
+          :selected-key="selectedKey"
+          :model-color="modelColor"
+          :background-color="backgroundColor"
+          :scene-preset="scenePreset"
+          :lighting="lighting"
+          :grid-visible="gridVisible"
+          :section="section"
+          :spin="spin"
+          @progress="onProgress"
+          @loaded="onLoaded"
+          @error="onError"
+          @select-main-file="onSelectMainFile"
+          @select="onSelect"
+          @measure="onMeasure"
+        />
+
+        <div v-else class="v3d-empty">
+          <h1 class="v3d-empty__title">3D 모델을 열어 보세요</h1>
+          <p class="v3d-empty__text">
+            파일을 이 화면에 끌어다 놓거나 아래 버튼으로 선택합니다. 텍스처와
+            재질 같은 보조 파일은 함께 선택하세요. 면이 없는 PLY는 포인트
+            클라우드로 표시합니다.
+          </p>
+          <p class="v3d-empty__formats">{{ FORMAT_SUMMARY }}</p>
+          <button type="button" class="v3d-button v3d-button--primary" @click="onOpen">
+            파일 열기
+          </button>
+        </div>
+
+        <Model3DPrintPanel
+          v-if="printOpen && hasModel"
+          :report="printReport"
+          :busy="printBusy"
+          :up-axis="upAxis"
+          @close="printOpen = false"
+        />
+
+        <Model3DInfoPanel
+          v-if="infoOpen && hasModel"
+          :stats="stats"
+          :size="modelSize"
+          :up-axis="upAxis"
+          :tree="tree"
+          :selected-key="selectedKey"
+          :hidden-keys="hiddenKeys"
+          :property-groups="propertyGroups"
+          @close="infoOpen = false"
+          @select="onTreeSelect"
+          @toggle-visible="onToggleVisible"
+        />
+
+        <div
+          v-if="measureMode"
+          class="v3d-hud-wrap"
+          :class="{ 'has-panel': (infoOpen || printOpen) && hasModel }"
         >
-          {{ option.label }}
-        </button>
-      </div>
+        <section
+          class="v3d-hud v3d-surface"
+          aria-label="측정"
+          aria-live="polite"
+        >
+          <p v-if="!measureResult" class="v3d-hud__hint">{{ measureHint }}</p>
+          <dl v-else class="v3d-hud__values">
+            <div v-for="row in measureRows" :key="row.name">
+              <dt>{{ row.name }}</dt>
+              <dd>{{ row.value }}</dd>
+            </div>
+          </dl>
+          <button
+            type="button"
+            class="v3d-button"
+            :disabled="measurePointCount === 0"
+            @click="canvas?.clearMeasure()"
+          >
+            초기화
+          </button>
+          <button
+            type="button"
+            class="v3d-button"
+            @click="measureMode = false"
+          >
+            측정 끝내기
+          </button>
+        </section>
+        </div>
 
-      <div v-if="mainFilePrompt" class="main-file-dialog" role="dialog">
-        <div class="main-file-dialog__panel">
-          <h2>주 파일 선택</h2>
-          <p>여러 모델 파일이 있습니다. 열 파일을 고르세요.</p>
+        <button
+          v-if="spin && hasModel"
+          type="button"
+          class="v3d-button v3d-spin-stop v3d-surface"
+          @click="spin = false"
+        >
+          <Model3DIcon name="spin" :size="14" />
+          회전 정지
+        </button>
+
+        <div v-if="loading" class="v3d-progress v3d-surface" role="status" aria-live="polite">
+          <span>{{ progressLabel }}</span>
+          <progress :value="progressPercent" max="100" :aria-label="progressLabel" />
+          <small>{{ progressPercent }}%</small>
+        </div>
+
+        <div v-if="dropActive" class="v3d-drop" aria-hidden="true">
+          3D 모델 파일을 놓으세요
+        </div>
+      </main>
+
+      <div
+        v-if="mainFilePrompt"
+        class="v3d-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="v3d-main-file-title"
+      >
+        <div ref="dialogPanel" class="v3d-modal__panel v3d-surface">
+          <h2 id="v3d-main-file-title" class="v3d-modal__title">주 파일 선택</h2>
+          <p class="v3d-modal__text">
+            여러 모델 파일이 있습니다. 열 파일을 고르세요.
+          </p>
           <button
             v-for="(name, index) in mainFilePrompt.names"
             :key="name"
             type="button"
+            class="v3d-button v3d-button--block"
             @click="chooseMainFile(index)"
           >
             {{ name }}
           </button>
+          <button type="button" class="v3d-button v3d-button--block" @click="cancelMainFile">
+            취소
+          </button>
         </div>
-      </div>
-
-      <div class="viewer-layout">
-        <main class="viewport">
-          <Model3DCanvas
-            v-if="files.length"
-            ref="canvas"
-            :files="files"
-            :theme="theme"
-            :edges="edges"
-            :projection="projection"
-            :up-axis="upAxis"
-            :measure-mode="measureMode"
-            :hidden-keys="hiddenKeys"
-            :hidden-version="hiddenVersion"
-            :selected-key="selectedKey"
-            @progress="onProgress"
-            @loaded="onLoaded"
-            @error="onError"
-            @select-main-file="onSelectMainFile"
-            @select="onSelect"
-            @measure="onMeasure"
-          />
-          <div v-else class="empty-state">
-            <strong>3D 모델을 선택해 주세요.</strong>
-            <span>
-              Online3DViewer가 지원하는 형식과 ZIP, 보조 텍스처를 함께 열거나
-              이 영역으로 끌어다 놓을 수 있습니다. 면 없는 PLY는 포인트
-              클라우드로 표시됩니다.
-            </span>
-            <button type="button" @click="onOpen">파일 열기</button>
-          </div>
-
-          <div v-if="files.length" class="viewport-tools">
-            <button type="button" @click="canvas?.fitCamera()">뷰 초기화</button>
-            <button
-              type="button"
-              :aria-pressed="projection === 'orthographic'"
-              @click="
-                projection =
-                  projection === 'perspective' ? 'orthographic' : 'perspective'
-              "
-            >
-              {{ projection === 'perspective' ? '원근' : '직교' }}
-            </button>
-            <button
-              type="button"
-              @click="upAxis = upAxis === 'y' ? 'z' : 'y'"
-            >
-              Up {{ upAxis.toUpperCase() }}
-            </button>
-            <button
-              type="button"
-              :aria-pressed="edges"
-              @click="edges = !edges"
-            >
-              에지 {{ edges ? 'ON' : 'OFF' }}
-            </button>
-            <button
-              type="button"
-              :aria-pressed="measureMode"
-              @click="toggleMeasure"
-            >
-              측정 {{ measureMode ? 'ON' : 'OFF' }}
-            </button>
-            <button type="button" :disabled="!stats" @click="onScreenshot">
-              스크린샷
-            </button>
-          </div>
-
-          <p v-if="measureMode" class="measure-hint">
-            메시 위 두 점을 클릭하세요
-            <template v-if="measureDistance !== null">
-              · 거리 {{ measureDistance.toFixed(4) }}
-            </template>
-          </p>
-
-          <div v-if="loading" class="progress" aria-live="polite">
-            <span>{{ progressLabel }}</span>
-            <progress :value="progressPercent" max="100" />
-            <small>{{ progressPercent }}%</small>
-          </div>
-
-          <div v-if="dropActive" class="drop-overlay" aria-hidden="true">
-            3D 모델 파일을 놓으세요
-          </div>
-        </main>
-
-        <aside class="inspector">
-          <section>
-            <h2>모델 통계</h2>
-            <dl v-if="stats">
-              <div>
-                <dt>노드</dt>
-                <dd>{{ stats.nodes.toLocaleString() }}</dd>
-              </div>
-              <div>
-                <dt>메시</dt>
-                <dd>{{ stats.meshes.toLocaleString() }}</dd>
-              </div>
-              <div>
-                <dt>인스턴스</dt>
-                <dd>{{ stats.meshInstances.toLocaleString() }}</dd>
-              </div>
-              <div>
-                <dt>정점</dt>
-                <dd>{{ stats.vertices.toLocaleString() }}</dd>
-              </div>
-              <div>
-                <dt>삼각형</dt>
-                <dd>{{ Math.round(stats.triangles).toLocaleString() }}</dd>
-              </div>
-              <div>
-                <dt>재질</dt>
-                <dd>{{ stats.materials.toLocaleString() }}</dd>
-              </div>
-            </dl>
-            <p v-else>모델을 열면 통계를 표시합니다.</p>
-          </section>
-
-          <section class="structure">
-            <h2>구조</h2>
-            <ul v-if="tree">
-              <ModelTreeItem
-                :node="tree"
-                :selected-key="selectedKey"
-                :hidden-keys="hiddenKeys"
-                @select="onTreeSelect"
-                @toggle-visible="onToggleVisible"
-              />
-            </ul>
-            <p v-else>모델 구조가 없습니다.</p>
-          </section>
-
-          <section>
-            <h2>{{ selectedKey ? '선택 속성' : '모델 속성' }}</h2>
-            <template v-if="propertyGroups.length">
-              <div
-                v-for="group in propertyGroups"
-                :key="group.name"
-                class="prop-group"
-              >
-                <h3>{{ group.name }}</h3>
-                <dl>
-                  <div v-for="row in group.properties" :key="row.name">
-                    <dt>{{ row.name }}</dt>
-                    <dd>{{ row.value }}</dd>
-                  </div>
-                </dl>
-              </div>
-            </template>
-            <p v-else>속성 정보가 없습니다.</p>
-          </section>
-        </aside>
       </div>
     </div>
   </AppShell>
 </template>
-
-<style scoped>
-.model-page {
-  position: relative;
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  height: 100%;
-  background: var(--canvas);
-}
-
-.viewer-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 260px;
-  flex: 1 1 auto;
-  min-height: 0;
-}
-
-.viewport {
-  position: relative;
-  min-width: 0;
-  min-height: 0;
-}
-
-.inspector {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-  min-height: 0;
-  padding: 0.85rem;
-  overflow: auto;
-  border-left: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--ink);
-}
-
-.inspector h2,
-.inspector h3 {
-  margin: 0 0 0.55rem;
-  font-size: 0.78rem;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-
-.inspector h3 {
-  margin-top: 0.55rem;
-  color: var(--muted);
-}
-
-.inspector p {
-  margin: 0;
-  color: var(--muted);
-  font-size: 0.75rem;
-}
-
-.inspector dl {
-  display: grid;
-  gap: 0.3rem;
-  margin: 0;
-}
-
-.inspector dl div {
-  display: flex;
-  justify-content: space-between;
-  gap: 1rem;
-  font-size: 0.76rem;
-}
-
-.inspector dt {
-  color: var(--muted);
-}
-
-.inspector dd {
-  margin: 0;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-  overflow-wrap: anywhere;
-}
-
-.structure {
-  min-height: 0;
-}
-
-.structure > ul {
-  margin: 0;
-  padding: 0;
-}
-
-.prop-group + .prop-group {
-  margin-top: 0.75rem;
-}
-
-.empty-state {
-  height: 100%;
-  display: grid;
-  place-content: center;
-  justify-items: center;
-  gap: 0.65rem;
-  padding: 1rem;
-  color: var(--ink);
-  text-align: center;
-}
-
-.empty-state span {
-  max-width: 34rem;
-  color: var(--muted);
-  font-size: 0.85rem;
-}
-
-.empty-state button,
-.viewport-tools button,
-.export-bar button,
-.main-file-dialog button {
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 0.42rem 0.75rem;
-  background: color-mix(in srgb, var(--surface) 88%, transparent);
-  color: var(--ink);
-  font: inherit;
-  cursor: pointer;
-  backdrop-filter: blur(8px);
-}
-
-.empty-state button {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: white;
-}
-
-.viewport-tools {
-  position: absolute;
-  top: 0.75rem;
-  left: 0.75rem;
-  z-index: 2;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem;
-  max-width: calc(100% - 1.5rem);
-}
-
-.viewport-tools button[aria-pressed='true'] {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.measure-hint {
-  position: absolute;
-  left: 50%;
-  top: 0.75rem;
-  z-index: 2;
-  margin: 0;
-  padding: 0.35rem 0.65rem;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--surface) 90%, transparent);
-  color: var(--ink);
-  font-size: 0.75rem;
-  transform: translateX(-50%);
-  backdrop-filter: blur(8px);
-}
-
-.progress {
-  position: absolute;
-  left: 50%;
-  bottom: 1rem;
-  z-index: 2;
-  display: grid;
-  grid-template-columns: minmax(8rem, 18rem) 3rem;
-  gap: 0.35rem 0.65rem;
-  width: min(26rem, calc(100% - 2rem));
-  padding: 0.65rem 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: color-mix(in srgb, var(--surface) 92%, transparent);
-  color: var(--ink);
-  transform: translateX(-50%);
-  backdrop-filter: blur(10px);
-  font-size: 0.76rem;
-}
-
-.progress progress {
-  grid-column: 1 / -1;
-  width: 100%;
-  accent-color: var(--accent);
-}
-
-.progress small {
-  text-align: right;
-}
-
-.drop-overlay {
-  position: absolute;
-  inset: 0.75rem;
-  z-index: 25;
-  display: grid;
-  place-items: center;
-  border: 2px dashed var(--accent);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--accent-soft) 88%, transparent);
-  color: var(--ink);
-  font-weight: 650;
-  pointer-events: none;
-}
-
-.export-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-  align-items: center;
-  padding: 0.45rem 0.75rem;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--ink);
-  font-size: 0.78rem;
-}
-
-.main-file-dialog {
-  position: absolute;
-  inset: 0;
-  z-index: 5;
-  display: grid;
-  place-items: center;
-  background: color-mix(in srgb, black 35%, transparent);
-}
-
-.main-file-dialog__panel {
-  display: grid;
-  gap: 0.55rem;
-  width: min(24rem, calc(100% - 2rem));
-  padding: 1rem;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--surface);
-  color: var(--ink);
-}
-
-.main-file-dialog h2 {
-  margin: 0;
-  font-size: 1rem;
-}
-
-.main-file-dialog p {
-  margin: 0;
-  color: var(--muted);
-  font-size: 0.85rem;
-}
-
-.viewer-message {
-  margin: 0;
-  padding: 0.45rem 0.75rem;
-  border-bottom: 1px solid var(--border);
-  background: var(--accent-soft);
-  color: var(--ink);
-  font-size: 0.8rem;
-}
-
-.viewer-message--error {
-  color: var(--danger);
-}
-
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
-}
-
-@media (max-width: 760px) {
-  .viewer-layout {
-    grid-template-columns: 1fr;
-  }
-
-  .inspector {
-    display: none;
-  }
-}
-</style>
