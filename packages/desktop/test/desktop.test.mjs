@@ -26,6 +26,10 @@ const {
   buildIframeWindowControlsScript,
 } = require('../src/windowControlsInjector.cjs');
 const {
+  requestSingleWindowClose,
+  shouldBypassUnloadGuard,
+} = require('../src/windowClose.cjs');
+const {
   decodeSelectionBin,
   encodeSelectionBin,
   padFontThumbnailSpriteBin,
@@ -1012,11 +1016,85 @@ test('main.cjs wires writeFileAtomically, app logger events, and multi-window cl
     assert.equal(mainSource.includes(eventName), true, `Missing log event ${eventName} in main.cjs`);
   }
 
-  // Multi-window close guard checks other windows excluding event.sender
+  // sejong:window-close closes only the requesting window and never quits the app
+  const closeHandler = mainSource.match(
+    /ipcMain\.handle\('sejong:window-close',[\s\S]*?\n  \}\);/,
+  )?.[0];
+  assert.ok(closeHandler, 'sejong:window-close handler not found');
+  assert.match(closeHandler, /requestSingleWindowClose\(\{[\s\S]*senderId:\s*event\.sender\.id/);
+  assert.match(closeHandler, /status:\s*closed \? 'close' : 'skipped'/);
+  assert.match(closeHandler, /remainingWindows/);
+  assert.doesNotMatch(closeHandler, /app\.quit\(\)|confirmedAppExit\s*=/);
+  assert.match(mainSource, /shouldBypassUnloadGuard\(\{\s*confirmedAppExit,\s*state\s*\}\)/);
+  assert.match(mainSource, /confirmedClose:\s*false,/);
+  assert.match(mainSource, /app\.on\('window-all-closed',\s*\(\)\s*=>\s*\{\s*app\.quit\(\);\s*\}\)/);
   assert.match(
     mainSource,
-    /ipcMain\.handle\('sejong:window-close',\s*async\s*\(event\)\s*=>[\s\S]*win\.webContents\.id\s*===\s*event\.sender\.id[\s\S]*queryWindowUnsavedChanges\(win\)[\s\S]*getUnsavedChangesDialogOptions\('close'\)[\s\S]*return false;[\s\S]*confirmedAppExit = true;[\s\S]*app\.quit\(\);[\s\S]*return true;/,
+    /will-prevent-unload',\s*\(event\)\s*=>\s*\{\s*const state = windowStates\.get\(wcId\);/,
   );
+  assert.match(mainSource, /const wcId = win\.webContents\.id;/);
+  assert.match(closeHandler, /w\.id !== senderWindowId/);
+
+  const windowCloseSource = readFileSync(path.join(desktopRoot, 'src/windowClose.cjs'), 'utf8');
+  assert.match(windowCloseSource, /senderWin\.close\(\)/);
+  assert.doesNotMatch(windowCloseSource, /app\.quit\(\)|confirmedAppExit\s*=/);
+});
+
+function createFakeWindow() {
+  return {
+    closeCalls: 0,
+    destroyed: false,
+    isDestroyed() {
+      return this.destroyed;
+    },
+    close() {
+      this.closeCalls += 1;
+    },
+  };
+}
+
+test('requestSingleWindowClose closes only the requesting window and bypasses unload guard only for it', () => {
+  const winA = createFakeWindow();
+  const winB = createFakeWindow();
+  const windowStates = new Map([
+    [1, { confirmedClose: false }],
+    [2, { confirmedClose: false }],
+  ]);
+
+  assert.equal(requestSingleWindowClose({ senderWin: winA, senderId: 1, windowStates }), true);
+  assert.equal(winA.closeCalls, 1);
+  assert.equal(winB.closeCalls, 0);
+  assert.equal(windowStates.get(1).confirmedClose, true);
+  assert.equal(windowStates.get(2).confirmedClose, false);
+
+  assert.equal(shouldBypassUnloadGuard({ confirmedAppExit: false, state: windowStates.get(1) }), true);
+  assert.equal(shouldBypassUnloadGuard({ confirmedAppExit: false, state: windowStates.get(2) }), false);
+});
+
+test('shouldBypassUnloadGuard allows every window when the whole app is exiting for an update', () => {
+  assert.equal(shouldBypassUnloadGuard({ confirmedAppExit: true, state: { confirmedClose: false } }), true);
+  assert.equal(shouldBypassUnloadGuard({ confirmedAppExit: true, state: undefined }), true);
+});
+
+test('requestSingleWindowClose returns false for missing or destroyed windows', () => {
+  const windowStates = new Map([[1, { confirmedClose: false }]]);
+  const destroyed = createFakeWindow();
+  destroyed.destroyed = true;
+
+  assert.equal(requestSingleWindowClose({ senderWin: null, senderId: 1, windowStates }), false);
+  assert.equal(requestSingleWindowClose({ senderWin: destroyed, senderId: 1, windowStates }), false);
+  assert.equal(destroyed.closeCalls, 0);
+  assert.equal(windowStates.get(1).confirmedClose, false);
+});
+
+test('requestSingleWindowClose and shouldBypassUnloadGuard tolerate a missing window state', () => {
+  const win = createFakeWindow();
+  const windowStates = new Map();
+
+  assert.equal(requestSingleWindowClose({ senderWin: win, senderId: 99, windowStates }), true);
+  assert.equal(win.closeCalls, 1);
+  assert.equal(windowStates.size, 0);
+  assert.equal(shouldBypassUnloadGuard({ confirmedAppExit: false, state: undefined }), false);
 });
 
 test('iworkPackage packs macOS iWork package directories into valid ZIP bytes and rejects plain directories', async () => {

@@ -33,7 +33,7 @@ function buildIframeWindowControlsScript() {
         { action: 'home', label: '홈', title: '홈으로 이동', icon: ICONS.home, cls: 'sejong-win-btn--home' },
         { action: 'minimize', label: '최소화', title: '최소화', icon: ICONS.minimize, cls: 'sejong-win-btn--min' },
         { action: 'toggle-maximize', label: '최대화', title: '최대화 / 복원', icon: ICONS.maximize, cls: 'sejong-win-btn--max' },
-        { action: 'close-app', label: '닫기', title: '앱 종료', icon: ICONS.close, cls: 'sejong-win-btn--close' },
+        { action: 'close-app', label: '닫기', title: '창 닫기', icon: ICONS.close, cls: 'sejong-win-btn--close' },
       ];
 
       for (const item of buttons) {

@@ -23,6 +23,10 @@ const {
 const {
   buildIframeWindowControlsScript,
 } = require('./windowControlsInjector.cjs');
+const {
+  requestSingleWindowClose,
+  shouldBypassUnloadGuard,
+} = require('./windowClose.cjs');
 
 const APP_ORIGIN = 'app://bundle';
 const DIST_ROOT = path.resolve(__dirname, '../dist');
@@ -42,7 +46,7 @@ protocol.registerSchemesAsPrivileged([
 
 /** Pending files received before any window finishes mounting. */
 const startupQueue = [];
-/** Map<number (webContents.id), { pendingFiles: string[], ready: boolean, hasOpenedFile: boolean }> */
+/** Map<number (webContents.id), { pendingFiles: string[], ready: boolean, hasOpenedFile: boolean, confirmedClose: boolean }> */
 const windowStates = new Map();
 /** True when the renderer already confirmed unsaved changes and requested app exit. */
 let confirmedAppExit = false;
@@ -213,6 +217,7 @@ function createAppWindow(initialFiles = []) {
     pendingFiles: [...initialFiles],
     ready: false,
     hasOpenedFile: initialFiles.length > 0,
+    confirmedClose: false,
   });
 
   const notifyMaxState = () => {
@@ -246,10 +251,12 @@ function createAppWindow(initialFiles = []) {
 
   // Guard OS-level window close (Cmd+Q / Alt+F4) when a document has unsaved changes
   win.webContents.on('will-prevent-unload', (event) => {
-    if (confirmedAppExit) {
+    const state = windowStates.get(wcId);
+    if (shouldBypassUnloadGuard({ confirmedAppExit, state })) {
       getLogger().log('info', 'will-prevent-unload', {
         windowId: win.id,
-        confirmedAppExit: true,
+        confirmedAppExit,
+        confirmedClose: Boolean(state?.confirmedClose),
         allowUnload: true,
       });
       event.preventDefault();
@@ -260,6 +267,7 @@ function createAppWindow(initialFiles = []) {
     getLogger().log('info', 'will-prevent-unload', {
       windowId: win.id,
       confirmedAppExit: false,
+      confirmedClose: false,
       choice,
       allowUnload,
     });
@@ -420,33 +428,26 @@ function registerIpcHandlers(updater) {
     return Boolean(win && (win.isMaximized() || win.isFullScreen()));
   });
 
-  ipcMain.handle('sejong:window-close', async (event) => {
+  // Closes only the requesting window. The unsaved-changes guard in the renderer has already run;
+  // the last window closing quits the app through `window-all-closed`.
+  ipcMain.handle('sejong:window-close', (event) => {
     const senderWin = BrowserWindow.fromWebContents(event.sender);
-    for (const win of BrowserWindow.getAllWindows()) {
-      if (win.isDestroyed() || win.webContents.isDestroyed()) continue;
-      if (win.webContents.id === event.sender.id) continue;
-      if (await queryWindowUnsavedChanges(win)) {
-        const confirmed = await focusAndConfirmWindow(
-          win,
-          getUnsavedChangesDialogOptions('close'),
-        );
-        if (!confirmed) {
-          getLogger().log('info', 'sejong:window-close', {
-            status: 'aborted',
-            senderWindowId: senderWin?.id,
-            dirtyWindowId: win.id,
-          });
-          return false;
-        }
-      }
-    }
-    getLogger().log('info', 'sejong:window-close', {
-      status: 'quit',
-      senderWindowId: senderWin?.id,
+    const senderWindowId = senderWin && !senderWin.isDestroyed() ? senderWin.id : undefined;
+    // close() is async, so count before calling it and leave the closing window out.
+    const remainingWindows = BrowserWindow.getAllWindows().filter(
+      (w) => !w.isDestroyed() && w.id !== senderWindowId,
+    ).length;
+    const closed = requestSingleWindowClose({
+      senderWin,
+      senderId: event.sender.id,
+      windowStates,
     });
-    confirmedAppExit = true;
-    app.quit();
-    return true;
+    getLogger().log('info', 'sejong:window-close', {
+      status: closed ? 'close' : 'skipped',
+      senderWindowId,
+      remainingWindows,
+    });
+    return closed;
   });
 
   ipcMain.handle('sejong:confirm-unsaved-changes', async (event, action = 'leave') => {

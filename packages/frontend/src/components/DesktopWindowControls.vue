@@ -87,7 +87,7 @@ async function onCloseApp() {
       type="button"
       class="win-controls__btn win-controls__btn--close"
       data-win-action="close"
-      title="앱 종료"
+      title="창 닫기"
       aria-label="닫기"
       @click="onCloseApp"
     >

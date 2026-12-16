@@ -47,6 +47,8 @@ describe('DesktopWindowControls', () => {
       expect(btn.find('svg').exists()).toBe(true);
     }
 
+    expect(buttons[3].attributes('title')).toBe('창 닫기');
+
     await buttons[0].trigger('click');
     expect(wrapper.emitted('home')).toHaveLength(1);
 
