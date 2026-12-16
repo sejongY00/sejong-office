@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, net, protocol, screen, session, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, session, shell } = require('electron');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
@@ -24,9 +24,15 @@ const {
   buildIframeWindowControlsScript,
 } = require('./windowControlsInjector.cjs');
 const {
+  handleAppBeforeQuit,
+  handleNativeWindowClose,
   requestSingleWindowClose,
   shouldBypassUnloadGuard,
 } = require('./windowClose.cjs');
+const {
+  applyTitleBarOverlay,
+  buildNativeTitlebarWindowOptions,
+} = require('./titlebar.cjs');
 
 const APP_ORIGIN = 'app://bundle';
 const DIST_ROOT = path.resolve(__dirname, '../dist');
@@ -46,10 +52,12 @@ protocol.registerSchemesAsPrivileged([
 
 /** Pending files received before any window finishes mounting. */
 const startupQueue = [];
-/** Map<number (webContents.id), { pendingFiles: string[], ready: boolean, hasOpenedFile: boolean, confirmedClose: boolean }> */
+/** Map<number (webContents.id), { pendingFiles: string[], ready: boolean, hasOpenedFile: boolean, confirmedClose: boolean, checkingClose: boolean }> */
 const windowStates = new Map();
 /** True when the renderer already confirmed unsaved changes and requested app exit. */
 let confirmedAppExit = false;
+/** True while `before-quit` is running async unsaved checks across open windows. */
+let checkingAppQuit = false;
 let unsavedRequestSeq = 0;
 let appLogger = null;
 
@@ -76,6 +84,16 @@ function getUnsavedChangesDialogOptions(action = 'close') {
       cancelId: 0,
       title: '저장하지 않은 변경 사항',
       message: '저장하지 않은 수정이 있습니다. 저장하지 않고 나갈까요?',
+    };
+  }
+  if (action === 'quit') {
+    return {
+      type: 'question',
+      buttons: ['취소', '저장하지 않고 종료'],
+      defaultId: 0,
+      cancelId: 0,
+      title: '저장하지 않은 변경 사항',
+      message: '저장하지 않은 수정이 있습니다. 저장하지 않고 앱을 종료할까요?',
     };
   }
   return {
@@ -169,6 +187,7 @@ app.on('open-file', (event, filePath) => {
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
+  confirmedAppExit = true;
   app.quit();
 } else {
   app.on('second-instance', (_event, argv, workingDirectory) => {
@@ -202,7 +221,10 @@ function createAppWindow(initialFiles = []) {
     minHeight: 560,
     title: 'Sejong Office',
     icon: fs.existsSync(iconPngPath) ? iconPngPath : undefined,
-    frame: false,
+    ...buildNativeTitlebarWindowOptions({
+      platform: process.platform,
+      isDark: nativeTheme.shouldUseDarkColors,
+    }),
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -218,6 +240,7 @@ function createAppWindow(initialFiles = []) {
     ready: false,
     hasOpenedFile: initialFiles.length > 0,
     confirmedClose: false,
+    checkingClose: false,
   });
 
   const notifyMaxState = () => {
@@ -227,10 +250,17 @@ function createAppWindow(initialFiles = []) {
   };
   win.on('maximize', notifyMaxState);
   win.on('unmaximize', notifyMaxState);
+  const notifyFullScreenState = () => {
+    if (!win.isDestroyed()) {
+      win.webContents.send('sejong:window-fullscreen-changed', win.isFullScreen());
+    }
+  };
   win.on('enter-full-screen', notifyMaxState);
   win.on('leave-full-screen', notifyMaxState);
+  win.on('enter-full-screen', notifyFullScreenState);
+  win.on('leave-full-screen', notifyFullScreenState);
 
-  // Inject [홈 최소화 최대화 닫기] controls into embedded OnlyOffice and RHWP iframes
+  // Inject titlebar integration (header theme sync, undo/redo bridge) into embedded OnlyOffice and RHWP iframes
   const iframeScript = buildIframeWindowControlsScript();
   win.webContents.on('did-frame-finish-load', (_event, isMainFrame, frameProcessId, frameRoutingId) => {
     if (isMainFrame) return;
@@ -249,7 +279,23 @@ function createAppWindow(initialFiles = []) {
     windowStates.delete(wcId);
   });
 
-  // Guard OS-level window close (Cmd+Q / Alt+F4) when a document has unsaved changes
+  // OS-native close (red traffic light, Windows X, Cmd+W, Alt+F4): ask the renderer (after OnlyOffice/RHWP
+  // dirty refresh) and close only this window. Replaces the old frameless custom close button flow.
+  win.on('close', (event) => {
+    void handleNativeWindowClose({
+      event,
+      win,
+      wcId,
+      windowStates,
+      confirmedAppExit,
+      queryUnsaved: queryWindowUnsavedChanges,
+      confirmDiscard: (target) =>
+        focusAndConfirmWindow(target, getUnsavedChangesDialogOptions('close')),
+      logger: getLogger(),
+    });
+  });
+
+  // Fallback guard for unload paths that bypass the 'close' event (e.g. app quit)
   win.webContents.on('will-prevent-unload', (event) => {
     const state = windowStates.get(wcId);
     if (shouldBypassUnloadGuard({ confirmedAppExit, state })) {
@@ -423,6 +469,16 @@ function registerIpcHandlers(updater) {
     return true;
   });
 
+  ipcMain.handle('sejong:window-is-fullscreen', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    return Boolean(win && win.isFullScreen());
+  });
+
+  ipcMain.handle('sejong:window-set-titlebar-theme', (event, theme) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    return applyTitleBarOverlay(win, theme);
+  });
+
   ipcMain.handle('sejong:window-is-maximized', (event) => {
     const win = BrowserWindow.fromWebContents(event.sender);
     return Boolean(win && (win.isMaximized() || win.isFullScreen()));
@@ -465,52 +521,6 @@ function registerIpcHandlers(updater) {
       confirmed,
     });
     return confirmed;
-  });
-
-  /**
-   * Per-window native cursor-tracking drag loop for iframe headers.
-   * Uses Electron's global `screen.getCursorScreenPoint()` in the main process so the window
-   * never loses the cursor even when the mouse moves faster than the window frame.
-   */
-  const activeDrags = new Map();
-
-  function stopWindowDrag(winId) {
-    const state = activeDrags.get(winId);
-    if (state) {
-      clearInterval(state.timer);
-      activeDrags.delete(winId);
-    }
-  }
-
-  ipcMain.on('sejong:window-drag-start', (event) => {
-    const win = BrowserWindow.fromWebContents(event.sender);
-    if (!win || win.isDestroyed() || win.isMaximized() || win.isFullScreen()) return;
-    stopWindowDrag(win.id);
-
-    const startCursor = screen.getCursorScreenPoint();
-    const [startWinX, startWinY] = win.getPosition();
-
-    const timer = setInterval(() => {
-      if (win.isDestroyed()) {
-        stopWindowDrag(win.id);
-        return;
-      }
-      const cursor = screen.getCursorScreenPoint();
-      const nextX = Math.round(startWinX + (cursor.x - startCursor.x));
-      const nextY = Math.round(startWinY + (cursor.y - startCursor.y));
-      win.setPosition(nextX, nextY, false);
-    }, 8);
-
-    activeDrags.set(win.id, { timer });
-  });
-
-  ipcMain.on('sejong:window-drag-move', () => {
-    // Handled by the main-process 120Hz global cursor polling loop above
-  });
-
-  ipcMain.on('sejong:window-drag-end', (event) => {
-    const win = BrowserWindow.fromWebContents(event.sender);
-    if (win) stopWindowDrag(win.id);
   });
 }
 
@@ -629,6 +639,26 @@ app.whenReady().then(async () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       createAppWindow();
     }
+  });
+});
+
+app.on('before-quit', (event) => {
+  void handleAppBeforeQuit({
+    event,
+    isConfirmedAppExit: () => confirmedAppExit,
+    isCheckingAppQuit: () => checkingAppQuit,
+    setCheckingAppQuit: (next) => {
+      checkingAppQuit = Boolean(next);
+    },
+    setConfirmedAppExit: (next) => {
+      confirmedAppExit = Boolean(next);
+    },
+    getWindows: () => BrowserWindow.getAllWindows(),
+    queryUnsaved: queryWindowUnsavedChanges,
+    confirmDiscard: (target) =>
+      focusAndConfirmWindow(target, getUnsavedChangesDialogOptions('quit')),
+    quitApp: () => app.quit(),
+    logger: getLogger(),
   });
 });
 

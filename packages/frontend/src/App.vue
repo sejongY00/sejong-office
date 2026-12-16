@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import DesktopWindowControls from '@/components/DesktopWindowControls.vue';
+import DesktopTitleBar from '@/components/DesktopTitleBar.vue';
 import UpdateBanner from '@/components/UpdateBanner.vue';
+import { useDesktopTitleBar } from '@/composables/useDesktopTitleBar';
 import { useOpenDocument } from '@/composables/useOpenDocument';
 import {
   iworkOpenToken,
@@ -38,6 +39,17 @@ function clearLaunchOverlay(stripQuery = false) {
     void router.replace({ name: 'home' });
   }
 }
+
+// While the launch overlay covers Home, the titlebar shows the loading state with a way back home.
+useDesktopTitleBar(
+  () => ({
+    title: '문서 여는 중…',
+    showHome: true,
+    onHome: () => clearLaunchOverlay(true),
+    themeFilename: '',
+  }),
+  { priority: 10, enabled: () => showLaunchOverlay.value },
+);
 
 let stopUnsavedListener: (() => void) | undefined;
 
@@ -121,6 +133,7 @@ const viewKey = computed(() => {
 </script>
 
 <template>
+  <DesktopTitleBar />
   <RouterView v-slot="{ Component }">
     <KeepAlive
       :include="[
@@ -144,12 +157,6 @@ const viewKey = computed(() => {
     </KeepAlive>
   </RouterView>
   <div v-if="showLaunchOverlay" class="launch-overlay">
-    <div class="launch-overlay__bar">
-      <DesktopWindowControls
-        :show-browser-close="false"
-        @home="clearLaunchOverlay(true)"
-      />
-    </div>
     <div class="launch-overlay__body" role="status" aria-live="polite">
       <span>편집기를 불러오는 중…</span>
       <progress />
@@ -161,26 +168,11 @@ const viewKey = computed(() => {
 <style scoped>
 .launch-overlay {
   position: fixed;
-  inset: 0;
+  inset: var(--desktop-titlebar-height, 0px) 0 0 0;
   z-index: 60;
   display: flex;
   flex-direction: column;
   background: var(--canvas);
-}
-
-.launch-overlay__bar {
-  flex: 0 0 auto;
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  padding: 0.35rem 0.75rem;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
-  -webkit-app-region: drag;
-}
-
-.launch-overlay__bar:empty {
-  display: none;
 }
 
 .launch-overlay__body {

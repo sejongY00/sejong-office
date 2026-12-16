@@ -79,6 +79,7 @@ interface SejongDesktopUpdateState {
 
 interface SejongDesktopBridge {
   readonly isDesktop?: boolean;
+  readonly platform?: string;
   getFilePath?(file: File): string;
   consumeLaunchFiles(): Promise<string[]>;
   onOpenFiles(callback: (filePaths: string[]) => void): () => void;
@@ -91,9 +92,9 @@ interface SejongDesktopBridge {
   onWindowMaximizedChange?(callback: (maximized: boolean) => void): () => void;
   closeApp?(): Promise<void>;
   confirmUnsavedChanges?(action?: 'close' | 'leave'): Promise<boolean>;
-  startWindowDrag?(screenX: number, screenY: number): void;
-  moveWindowDrag?(screenX: number, screenY: number): void;
-  endWindowDrag?(): void;
+  isWindowFullScreen?(): Promise<boolean>;
+  onWindowFullScreenChange?(callback: (fullScreen: boolean) => void): () => void;
+  setTitleBarTheme?(theme: { color: string; symbolColor: string; height?: number }): Promise<boolean>;
   getUpdateState?(): Promise<SejongDesktopUpdateState>;
   checkForUpdates?(): Promise<SejongDesktopUpdateState>;
   downloadUpdate?(): Promise<SejongDesktopUpdateState>;

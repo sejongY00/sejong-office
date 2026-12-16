@@ -18,14 +18,14 @@ withDefaults(
 
 <style scoped>
 .shell {
-  min-height: 100vh;
+  min-height: calc(100vh - var(--desktop-titlebar-height, 0px));
   display: flex;
   flex-direction: column;
 }
 
 .shell--editor {
-  height: 100vh;
-  max-height: 100vh;
+  height: calc(100vh - var(--desktop-titlebar-height, 0px));
+  max-height: calc(100vh - var(--desktop-titlebar-height, 0px));
   overflow: hidden;
 }
 

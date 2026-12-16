@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('sejongDesktop', {
   isDesktop: true,
+  platform: process.platform,
   getFilePath: (file) => {
     try {
       if (webUtils && typeof webUtils.getPathForFile === 'function') {
@@ -38,11 +39,15 @@ contextBridge.exposeInMainWorld('sejongDesktop', {
   closeApp: () => ipcRenderer.invoke('sejong:window-close'),
   confirmUnsavedChanges: (action = 'leave') =>
     ipcRenderer.invoke('sejong:confirm-unsaved-changes', action),
-  startWindowDrag: (screenX, screenY) =>
-    ipcRenderer.send('sejong:window-drag-start', screenX, screenY),
-  moveWindowDrag: (screenX, screenY) =>
-    ipcRenderer.send('sejong:window-drag-move', screenX, screenY),
-  endWindowDrag: () => ipcRenderer.send('sejong:window-drag-end'),
+  isWindowFullScreen: () => ipcRenderer.invoke('sejong:window-is-fullscreen'),
+  onWindowFullScreenChange: (callback) => {
+    const listener = (_event, fullScreen) => {
+      callback(Boolean(fullScreen));
+    };
+    ipcRenderer.on('sejong:window-fullscreen-changed', listener);
+    return () => ipcRenderer.removeListener('sejong:window-fullscreen-changed', listener);
+  },
+  setTitleBarTheme: (theme) => ipcRenderer.invoke('sejong:window-set-titlebar-theme', theme),
   getUpdateState: () => ipcRenderer.invoke('sejong:update-get-state'),
   checkForUpdates: () => ipcRenderer.invoke('sejong:update-check'),
   downloadUpdate: () => ipcRenderer.invoke('sejong:update-download'),

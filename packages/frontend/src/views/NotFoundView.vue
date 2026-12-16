@@ -1,10 +1,18 @@
 <script setup lang="ts">
+import { useRouter } from 'vue-router';
 import AppShell from '@/components/AppShell.vue';
+import { useDesktopTitleBar } from '@/composables/useDesktopTitleBar';
 import { usePageTitle } from '@/composables/usePageTitle';
 
 defineOptions({ name: 'NotFoundView' });
 
 usePageTitle('페이지를 찾을 수 없음');
+const router = useRouter();
+useDesktopTitleBar(() => ({
+  title: '페이지를 찾을 수 없음',
+  showHome: true,
+  onHome: () => void router.push({ name: 'home' }),
+}));
 </script>
 
 <template>

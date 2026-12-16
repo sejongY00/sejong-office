@@ -11,6 +11,7 @@ import { useRouter } from 'vue-router';
 import AppShell from '@/components/AppShell.vue';
 import EditorToolbar from '@/components/EditorToolbar.vue';
 import { officeOpenToken, stageOfficeBuffer } from '@/composables/officeSession';
+import { useDesktopTitleBar } from '@/composables/useDesktopTitleBar';
 import { useFileDropZone } from '@/composables/useFileDropZone';
 import { usePageTitle } from '@/composables/usePageTitle';
 import { consumeViewerFiles } from '@/composables/viewerSession';
@@ -56,6 +57,7 @@ let loadAbort: AbortController | null = null;
 let loadSeq = 0;
 
 usePageTitle(filename);
+useDesktopTitleBar(() => ({ title: filename.value, showHome: true, onHome: onClose }));
 
 const kindBadge = computed(() => iworkKindLabel(docKind.value));
 const targetFormat = computed(() => iworkTargetOfficeFormat(docKind.value));

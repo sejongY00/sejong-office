@@ -2,9 +2,9 @@
 import { onMounted, onUnmounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import AppShell from '@/components/AppShell.vue';
-import DesktopWindowControls from '@/components/DesktopWindowControls.vue';
 import EditorErrorState from '@/components/EditorErrorState.vue';
 import FileChangedBanner from '@/components/FileChangedBanner.vue';
+import { useDesktopTitleBar, type TitleBarThemeOverride } from '@/composables/useDesktopTitleBar';
 import { useFileChangeWatch } from '@/composables/useFileChangeWatch';
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard';
 import { OFFICE_EDITOR_URL } from '@/config/app';
@@ -15,6 +15,7 @@ import { recordRecentFile } from '@/composables/useRecentFiles';
 import { useSaveShortcut } from '@/composables/useSaveShortcut';
 import { AppError } from '@/utils/appError';
 import { saveFile } from '@/utils/fileAccess';
+import { isEventFromFrame } from '@/utils/frameOrigin';
 import { validateAndSanitizeOfficeBlob } from '@/utils/ooxmlSafety';
 import { withTimeout } from '@/utils/withTimeout';
 
@@ -40,7 +41,7 @@ let fileHandle = doc?.handle ?? null;
 // Unsaved edits, as reported by the editor (it also clears this when we export for Save).
 let dirty = false;
 // Opening a file remounts this page under a new key, so the guard never needs re-arming here.
-const { confirmDiscard } = useUnsavedGuard(() => dirty, refreshDirtyState);
+useUnsavedGuard(() => dirty, refreshDirtyState);
 
 // Reload stays on this route (only the query changes), which the leave guard doesn't see; the
 // banner already warned that unsaved edits are dropped.
@@ -56,9 +57,32 @@ const saveError = ref('');
 const opened = ref(false);
 const frame = ref<HTMLIFrameElement | null>(null);
 
+// Live header color and undo/redo availability reported by the embedded editor (desktop only).
+const headerTheme = ref<TitleBarThemeOverride | null>(null);
+const canUndo = ref(false);
+const canRedo = ref(false);
+
 const { openDocument } = useOpenDocument();
 usePageTitle(filename, { status: saveStatus });
 useSaveShortcut(() => void onSave());
+useDesktopTitleBar(() => ({
+  title: filename.value,
+  saveStatus: saveStatus.value,
+  showHome: true,
+  onHome: onClose,
+  themeFilename: filename.value,
+  themeOverride: headerTheme.value,
+  quickActions: {
+    showSave: !error.value,
+    saving: saving.value,
+    onSave: () => void onSave(),
+    showUndoRedo: opened.value,
+    canUndo: canUndo.value,
+    canRedo: canRedo.value,
+    onUndo: () => sendEditorAction('undo'),
+    onRedo: () => sendEditorAction('redo'),
+  },
+}));
 
 const editorOrigin = new URL(OFFICE_EDITOR_URL).origin;
 const frameSrc = (() => {
@@ -116,22 +140,25 @@ function send(type: string, payload: Record<string, unknown> = {}): string {
 
 function onMessage(event: MessageEvent) {
   if (event.origin !== editorOrigin) return;
-  const { id, type, action, screenX, screenY, payload } = (event.data ?? {}) as {
+  const { id, type, payload } = (event.data ?? {}) as {
     id?: string;
     type?: string;
-    action?: string;
-    screenX?: number;
-    screenY?: number;
     payload?: Record<string, unknown>;
   };
-  if (type === 'sejong-desktop:window-control') {
-    if (action === 'home') onClose();
-    else if (action === 'minimize') void window.sejongDesktop?.minimizeWindow?.();
-    else if (action === 'toggle-maximize') void window.sejongDesktop?.toggleMaximizeWindow?.();
-    else if (action === 'close-app') void onCloseApp();
-    else if (action === 'drag-start') window.sejongDesktop?.startWindowDrag?.(Number(screenX) || 0, Number(screenY) || 0);
-    else if (action === 'drag-move') window.sejongDesktop?.moveWindowDrag?.(Number(screenX) || 0, Number(screenY) || 0);
-    else if (action === 'drag-end') window.sejongDesktop?.endWindowDrag?.();
+  // Sent by the desktop injector from this editor's frame or a nested subframe inside it.
+  if (type === 'sejong-desktop:header-theme') {
+    if (!isEventFromFrame(event.source, frame.value?.contentWindow)) return;
+    const data = event.data as { backgroundColor?: string; color?: string };
+    if (typeof data.backgroundColor === 'string') {
+      headerTheme.value = { backgroundColor: data.backgroundColor, color: data.color };
+    }
+    return;
+  }
+  if (type === 'sejong-desktop:editor-actions-state') {
+    if (!isEventFromFrame(event.source, frame.value?.contentWindow)) return;
+    const data = event.data as { canUndo?: boolean; canRedo?: boolean };
+    canUndo.value = data.canUndo === true;
+    canRedo.value = data.canRedo === true;
     return;
   }
   if (event.source !== frame.value?.contentWindow) return;
@@ -301,22 +328,18 @@ function onClose() {
   void router.push({ name: 'home' });
 }
 
-async function onCloseApp() {
-  if (!(await confirmDiscard('close'))) return;
-  void window.sejongDesktop?.closeApp?.();
+/** Undo/redo from the titlebar: the desktop injector clicks the editor's own (hidden) buttons. */
+function sendEditorAction(action: 'undo' | 'redo') {
+  frame.value?.contentWindow?.postMessage(
+    { type: 'sejong-desktop:editor-action', action },
+    editorOrigin,
+  );
 }
 </script>
 
 <template>
   <AppShell :editor="true">
     <div class="editor-page">
-      <div v-if="error || !opened" class="editor-win-bar">
-        <DesktopWindowControls
-          :show-browser-close="false"
-          :before-close-app="() => confirmDiscard('close')"
-          @home="onClose"
-        />
-      </div>
       <FileChangedBanner v-if="diskChanged" @reload="reloadFromDisk" @keep="keepMine" />
       <p v-if="saveError" class="editor-error" role="alert">{{ saveError }}</p>
 
@@ -347,21 +370,6 @@ async function onCloseApp() {
   min-height: 0;
   height: 100%;
   background: var(--canvas);
-}
-
-.editor-win-bar {
-  flex: 0 0 auto;
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  padding: 0.35rem 0.75rem;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
-  -webkit-app-region: drag;
-}
-
-.editor-win-bar:empty {
-  display: none;
 }
 
 .editor-error {

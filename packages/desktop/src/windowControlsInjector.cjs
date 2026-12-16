@@ -1,213 +1,43 @@
 /**
  * Script injected into embedded office iframes (OnlyOffice & RHWP Studio) when running inside
- * the frameless Electron desktop app.
- * 1. Replaces their top-right close button with native-matching icon buttons: [홈] [최소화] [최대화] [닫기]
- * 2. Enables smooth window dragging when dragging empty areas of the top header bar.
+ * the Electron desktop app with the integrated native OS titlebar.
+ * 1. Hides duplicate embed chrome (RHWP close button/doc title, OnlyOffice title row) while keeping the RHWP #menu-bar.
+ * 2. Reports the editor header colors to the parent window so the titlebar can match them.
+ * 3. Bridges undo/redo between the parent titlebar and OnlyOffice's hidden quick-access buttons.
+ * 4. Registers Korean font aliases.
  */
 function buildIframeWindowControlsScript() {
   return `(() => {
     if (window.__sejongDesktopControlsInstalled) return;
     window.__sejongDesktopControlsInstalled = true;
 
-    const CONTROL_MSG_TYPE = 'sejong-desktop:window-control';
-    function sendControl(action, extra) {
+    const HEADER_THEME_MSG = 'sejong-desktop:header-theme';
+    const EDITOR_ACTION_MSG = 'sejong-desktop:editor-action';
+    const EDITOR_STATE_MSG = 'sejong-desktop:editor-actions-state';
+    const UNDO_SELECTOR = '#slot-btn-dt-undo button';
+    const REDO_SELECTOR = '#slot-btn-dt-redo button';
+
+    function postToTop(message) {
       try {
-        window.top?.postMessage({ type: CONTROL_MSG_TYPE, action, ...extra }, '*');
+        window.top?.postMessage(message, '*');
       } catch {}
     }
 
-    const ICONS = {
-      home: '<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.8L8 2.2l5.5 4.6v6.2a1 1 0 0 1-1 1h-3v-4h-3v4h-3a1 1 0 0 1-1-1V6.8z"/></svg>',
-      minimize: '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3.5 8h9"/></svg>',
-      maximize: '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="3.5" y="3.5" width="9" height="9" rx="1"/></svg>',
-      close: '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>',
-    };
-
-    function createControlsBar(theme) {
-      const wrap = document.createElement('div');
-      wrap.className = 'sejong-win-controls ' + (theme || '');
-      wrap.setAttribute('role', 'group');
-      wrap.setAttribute('aria-label', '창 제어');
-
-      const buttons = [
-        { action: 'home', label: '홈', title: '홈으로 이동', icon: ICONS.home, cls: 'sejong-win-btn--home' },
-        { action: 'minimize', label: '최소화', title: '최소화', icon: ICONS.minimize, cls: 'sejong-win-btn--min' },
-        { action: 'toggle-maximize', label: '최대화', title: '최대화 / 복원', icon: ICONS.maximize, cls: 'sejong-win-btn--max' },
-        { action: 'close-app', label: '닫기', title: '창 닫기', icon: ICONS.close, cls: 'sejong-win-btn--close' },
-      ];
-
-      for (const item of buttons) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'sejong-win-btn ' + item.cls;
-        btn.title = item.title;
-        btn.setAttribute('aria-label', item.label);
-        btn.innerHTML = item.icon;
-        btn.addEventListener('mousedown', (e) => {
-          e.stopPropagation();
-        });
-        btn.addEventListener('click', (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          sendControl(item.action);
-        });
-        wrap.appendChild(btn);
-      }
-      return wrap;
-    }
-
-    function isInteractiveTarget(target) {
-      if (!target || typeof target.closest !== 'function') return false;
-      return Boolean(
-        target.closest(
-          'button, a, select, textarea, .menu-item, .md-item, .menu-dropdown, .btn, .btn-slot:not(#id-box-doc-name), .sejong-win-controls, .sejong-win-btn',
-        ),
-      );
-    }
-
-    function installHeaderDrag(headerEl) {
-      if (!headerEl || headerEl.__sejongDragInstalled) return;
-      headerEl.__sejongDragInstalled = true;
-
-      let dragging = false;
-
-      headerEl.addEventListener(
-        'mousedown',
-        (e) => {
-          if (e.button !== 0) return;
-          if (isInteractiveTarget(e.target)) return;
-          // In OnlyOffice, #title-doc-name is a readonly-looking title input spanning the middle bar.
-          // Blur it on single-click drag so dragging the title bar moves the window smoothly.
-          if (e.target && e.target.id === 'title-doc-name') {
-            e.preventDefault();
-          }
-          dragging = true;
-          sendControl('drag-start', { screenX: e.screenX, screenY: e.screenY });
-        },
-        true,
-      );
-
-      const docWin = headerEl.ownerDocument?.defaultView || window;
-      const stopDrag = () => {
-        if (!dragging) return;
-        dragging = false;
-        sendControl('drag-end');
-      };
-
-      docWin.addEventListener(
-        'mousemove',
-        (e) => {
-          if (!dragging) return;
-          if ((e.buttons & 1) === 0) {
-            stopDrag();
-          }
-        },
-        true,
-      );
-
-      docWin.addEventListener('mouseup', stopDrag, true);
-      docWin.addEventListener('blur', stopDrag);
-
-      headerEl.addEventListener(
-        'dblclick',
-        (e) => {
-          if (isInteractiveTarget(e.target)) return;
-          e.preventDefault();
-          e.stopPropagation();
-          sendControl('toggle-maximize');
-        },
-        true,
-      );
-    }
-
     function ensureStyles(doc) {
-      if (doc.getElementById('sejong-win-controls-style')) return;
+      if (doc.getElementById('sejong-titlebar-integration-style')) return;
       const style = doc.createElement('style');
-      style.id = 'sejong-win-controls-style';
+      style.id = 'sejong-titlebar-integration-style';
       style.textContent = [
-        '#rhwp-embed-close-btn, #slot-btn-close { display: none !important; }',
-        '/* Allow dragging the frameless window directly from the document title area */',
-        '#box-document-title #title-doc-name:disabled,',
-        '#id-box-doc-name #title-doc-name:disabled,',
-        '#oo-embed-save-status,',
-        '#rhwp-embed-doc-title {',
-        '  pointer-events: none !important;',
-        '  user-select: none !important;',
-        '}',
-        '#id-box-doc-name {',
-        '  cursor: default;',
-        '}',
-        '.sejong-win-controls {',
-        '  display: inline-flex;',
-        '  align-items: stretch;',
-        '  margin-left: auto;',
-        '  flex: 0 0 auto;',
-        '  z-index: 1005;',
-        '  user-select: none;',
-        '}',
-        '/* Place RHWP toolbar collapse/expand chevron right next to the left of Home */',
-        '#menu-bar > #toolbox-basic-toggle {',
-        '  margin-left: auto !important;',
-        '  margin-right: 2px;',
-        '}',
-        '#menu-bar > #toolbox-basic-toggle + .sejong-win-controls--rhwp {',
-        '  margin-left: 0 !important;',
-        '  padding-left: 2px;',
-        '}',
-        '.sejong-win-btn {',
-        '  display: inline-flex;',
-        '  align-items: center;',
-        '  justify-content: center;',
-        '  border: 0;',
-        '  background: transparent;',
-        '  padding: 0;',
-        '  margin: 0;',
-        '  cursor: pointer;',
-        '  color: inherit;',
-        '  transition: background-color 0.12s ease, color 0.12s ease;',
-        '}',
-        '.sejong-win-btn svg {',
-        '  display: block;',
-        '  pointer-events: none;',
-        '}',
-        '/* RHWP Studio menu-bar integration */',
-        '.sejong-win-controls--rhwp {',
-        '  align-items: center;',
-        '  gap: 2px;',
-        '  padding-left: 6px;',
-        '}',
-        '.sejong-win-controls--rhwp .sejong-win-btn {',
-        '  width: 28px;',
-        '  height: 24px;',
-        '  border-radius: var(--radius-sm, 3px);',
-        '  color: var(--color-text, #222);',
-        '  opacity: 0.82;',
-        '}',
-        '.sejong-win-controls--rhwp .sejong-win-btn:hover {',
-        '  opacity: 1;',
-        '  background-color: var(--ui-accent-bg, rgba(0, 0, 0, 0.07));',
-        '}',
-        '/* OnlyOffice header integration (matches native .btn.btn-header) */',
-        '.sejong-win-controls--oo {',
-        '  height: 100%;',
-        '  align-items: stretch;',
-        '}',
-        '.sejong-win-controls--oo .sejong-win-btn {',
-        '  width: 36px;',
-        '  height: 100%;',
-        '  min-height: 28px;',
-        '  color: var(--icon-toolbar-header, var(--text-toolbar-header, #fff));',
-        '  opacity: 0.9;',
-        '}',
-        '.sejong-win-controls--oo .sejong-win-btn:hover {',
-        '  opacity: 1;',
-        '  background-color: var(--highlight-header-button-hover, rgba(0, 0, 0, 0.15));',
-        '}',
-        '.sejong-win-btn--close:hover {',
-        '  background-color: #e81123 !important;',
-        '  color: #ffffff !important;',
-        '  opacity: 1 !important;',
-        '}',
+        '/* RHWP: the integrated titlebar owns close/title. #menu-bar (파일 편집 보기 ...) stays visible. */',
+        '#rhwp-embed-close-btn, #rhwp-embed-doc-title { display: none !important; }',
+        '#menu-bar > #toolbox-basic-toggle { margin-left: auto !important; }',
+        '/* OnlyOffice: hide #app-title with display:none so VBoxLayout (:visible) reclaims the 28px row.',
+        '   Elements stay in the DOM so undo/redo .click() and getComputedStyle colors keep working. */',
+        '#slot-btn-close { display: none !important; }',
+        '#app-title { display: none !important; }',
+        '/* OnlyOffice offsets #file-menu-panel by tabs(28px) + hidden #app-title(28px) = 56px in',
+        '   twoLevelHeader mode (#toolbar.top-title); pull it back flush under the ribbon tabs. */',
+        'body:has(#toolbar.top-title) #file-menu-panel { top: 28px !important; }',
       ].join('\\n');
       (doc.head || doc.documentElement)?.appendChild(style);
     }
@@ -252,40 +82,178 @@ function buildIframeWindowControlsScript() {
       (doc.head || doc.documentElement)?.appendChild(style);
     }
 
+    let lastThemeKey = '';
+    function readColors(el) {
+      const cs = (el.ownerDocument?.defaultView || window).getComputedStyle(el);
+      return { backgroundColor: cs.backgroundColor, color: cs.color };
+    }
+
+    function isTransparent(color) {
+      if (!color || typeof color !== 'string') return true;
+      const trimmed = color.trim().toLowerCase();
+      if (!trimmed || trimmed === 'transparent') return true;
+      const slashAlpha = /\\/\\s*([0-9.]+%?)\\s*\\)$/.exec(trimmed);
+      if (slashAlpha) {
+        return parseFloat(slashAlpha[1]) === 0;
+      }
+      const commaAlpha = /^rgba\\(\\s*[^,]+,\\s*[^,]+,\\s*[^,]+,\\s*([0-9.]+%?)\\s*\\)$/.exec(trimmed);
+      if (commaAlpha) {
+        return parseFloat(commaAlpha[1]) === 0;
+      }
+      return false;
+    }
+
+    function sendHeaderTheme(source, elOrCandidates) {
+      const candidates = Array.isArray(elOrCandidates) ? elOrCandidates : [elOrCandidates];
+      let resolved = null;
+      for (const el of candidates) {
+        if (!el) continue;
+        const colors = readColors(el);
+        if (!isTransparent(colors.backgroundColor)) {
+          resolved = colors;
+          break;
+        }
+      }
+      if (!resolved) return;
+      const { backgroundColor, color } = resolved;
+      const key = source + '|' + backgroundColor + '|' + color;
+      if (key === lastThemeKey) return;
+      lastThemeKey = key;
+      postToTop({ type: HEADER_THEME_MSG, source, backgroundColor, color });
+    }
+
+    function isDisabledButton(btn) {
+      return Boolean(
+        btn.disabled ||
+          btn.classList.contains('disabled') ||
+          btn.parentElement?.classList.contains('disabled'),
+      );
+    }
+
+    function ensureActionObserver(doc) {
+      const observeOpts = {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ['disabled', 'class'],
+      };
+      const container =
+        doc.getElementById('box-document-title') ||
+        doc.getElementById('app-title');
+      if (container) {
+        if (doc.__sejongActionObservedRoot === container) return;
+        doc.__sejongActionObserver?.disconnect?.();
+        doc.__sejongActionObserver = new MutationObserver(() => sendActionState(doc));
+        doc.__sejongActionObserver.observe(container, observeOpts);
+        doc.__sejongActionObservedRoot = container;
+        return;
+      }
+      const slots = [
+        doc.getElementById('slot-btn-dt-undo'),
+        doc.getElementById('slot-btn-dt-redo'),
+      ].filter(Boolean);
+      if (!slots.length) return;
+      if (!doc.__sejongActionObserver) {
+        doc.__sejongActionObserver = new MutationObserver(() => sendActionState(doc));
+        doc.__sejongActionObservedSlots = new Set();
+      }
+      for (const slot of slots) {
+        if (doc.__sejongActionObservedSlots.has(slot)) continue;
+        doc.__sejongActionObservedSlots.add(slot);
+        doc.__sejongActionObserver.observe(slot, observeOpts);
+      }
+    }
+
+    let lastActionState = '';
+    function sendActionState(doc) {
+      ensureActionObserver(doc);
+      const undoBtn = doc.querySelector(UNDO_SELECTOR);
+      const redoBtn = doc.querySelector(REDO_SELECTOR);
+      if (!undoBtn && !redoBtn) return;
+      const canUndo = Boolean(undoBtn) && !isDisabledButton(undoBtn);
+      const canRedo = Boolean(redoBtn) && !isDisabledButton(redoBtn);
+      const key = canUndo + '|' + canRedo;
+      if (key === lastActionState) return;
+      lastActionState = key;
+      postToTop({ type: EDITOR_STATE_MSG, canUndo, canRedo });
+    }
+
+    function scheduleLayoutResize(doc) {
+      if (doc.__sejongResizeDispatched) return;
+      doc.__sejongResizeDispatched = true;
+      const view = doc.defaultView || window;
+      const dispatch = () => {
+        try {
+          view.dispatchEvent(new Event('resize'));
+        } catch {}
+      };
+      // Trigger VBoxLayout.doLayout() immediately, on the next animation frame, and after late init.
+      dispatch();
+      const raf =
+        typeof view.requestAnimationFrame === 'function'
+          ? view.requestAnimationFrame.bind(view)
+          : typeof requestAnimationFrame === 'function'
+            ? requestAnimationFrame
+            : null;
+      if (raf) raf(dispatch);
+      setTimeout(dispatch, 400);
+    }
+
     function tryMount(doc) {
       if (!doc || !doc.body) return;
       ensureStyles(doc);
       ensureKoreanFontAliasesCss(doc);
 
-      // 1. RHWP Studio (#menu-bar)
-      const rhwpMenuBar = doc.getElementById('menu-bar');
-      if (rhwpMenuBar) {
-        installHeaderDrag(rhwpMenuBar);
-        let bar = doc.getElementById('sejong-rhwp-win-controls');
-        if (!bar) {
-          bar = createControlsBar('sejong-win-controls--rhwp');
-          bar.id = 'sejong-rhwp-win-controls';
-          rhwpMenuBar.appendChild(bar);
-        }
-        const toggleBtn = doc.getElementById('toolbox-basic-toggle');
-        if (toggleBtn && toggleBtn.parentElement === rhwpMenuBar && toggleBtn.nextElementSibling !== bar) {
-          rhwpMenuBar.insertBefore(toggleBtn, bar);
-        }
-      }
+      // 1. RHWP Studio: report #menu-bar colors (menu bar itself is never hidden)
+      sendHeaderTheme('rhwp', doc.getElementById('menu-bar'));
 
-      // 2. OnlyOffice header (#box-document-title)
+      // 2. OnlyOffice: report title/tab header colors and undo/redo availability
+      const ooAppTitle = doc.getElementById('app-title');
       const ooTitleBar = doc.getElementById('box-document-title');
-      if (ooTitleBar) {
-        installHeaderDrag(ooTitleBar);
-      }
-      const ooCloseSlot = doc.getElementById('slot-btn-close');
-      const ooHeaderRight = ooCloseSlot?.parentElement || doc.querySelector('#box-document-title .hedset');
-      if (ooHeaderRight && !doc.getElementById('sejong-oo-win-controls')) {
-        const bar = createControlsBar('sejong-win-controls--oo');
-        bar.id = 'sejong-oo-win-controls';
-        ooHeaderRight.appendChild(bar);
+      const ooToolbar = doc.getElementById('toolbar');
+      if (ooAppTitle || ooTitleBar || ooToolbar) {
+        const themeCandidates = [
+          ooTitleBar,
+          doc.querySelector?.('#toolbar .header'),
+          doc.querySelector?.('.header-background-color'),
+          doc.querySelector?.('#toolbar .box-tabs .extra'),
+          doc.querySelector?.('#toolbar:not(.style-off-tabs) .toolbar'),
+          doc.querySelector?.('#toolbar:not(.style-off-tabs)'),
+          ooToolbar,
+        ];
+        sendHeaderTheme('office', themeCandidates);
+        sendActionState(doc);
+        if (ooAppTitle || ooTitleBar) {
+          scheduleLayoutResize(doc);
+        }
       }
     }
+
+    function clickEditorButton(doc, selector) {
+      const btn = doc.querySelector(selector);
+      if (!btn) return false;
+      if (!isDisabledButton(btn)) btn.click();
+      return true;
+    }
+
+    function handleEditorAction(action, message) {
+      const selector = action === 'undo' ? UNDO_SELECTOR : action === 'redo' ? REDO_SELECTOR : '';
+      if (!selector) return;
+      if (clickEditorButton(document, selector)) return;
+      // Not in this frame: forward downward to nested frames (each has this script injected too).
+      for (let i = 0; i < window.frames.length; i += 1) {
+        try {
+          window.frames[i].postMessage(message, '*');
+        } catch {}
+      }
+    }
+
+    window.addEventListener('message', (event) => {
+      const data = event.data;
+      if (!data || data.type !== EDITOR_ACTION_MSG) return;
+      if (event.source !== window.parent) return;
+      handleEditorAction(data.action, { type: EDITOR_ACTION_MSG, action: data.action });
+    });
 
     function scanAllDocuments() {
       tryMount(document);
@@ -303,6 +271,14 @@ function buildIframeWindowControlsScript() {
     const obs = new MutationObserver(scanAllDocuments);
     if (document.documentElement) {
       obs.observe(document.documentElement, { childList: true, subtree: true });
+      // Theme switches toggle classes/styles on <html>/<body>; undo/redo toggle disabled state.
+      obs.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['class', 'style', 'data-theme'],
+      });
+      if (document.body) {
+        obs.observe(document.body, { attributes: true, attributeFilter: ['class', 'style'] });
+      }
     }
   })();`;
 }

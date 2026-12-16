@@ -26,6 +26,14 @@ const {
   buildIframeWindowControlsScript,
 } = require('../src/windowControlsInjector.cjs');
 const {
+  applyTitleBarOverlay,
+  buildNativeTitlebarWindowOptions,
+  normalizeHexColor,
+  TITLEBAR_HEIGHT,
+} = require('../src/titlebar.cjs');
+const {
+  handleAppBeforeQuit,
+  handleNativeWindowClose,
   requestSingleWindowClose,
   shouldBypassUnloadGuard,
 } = require('../src/windowClose.cjs');
@@ -222,20 +230,336 @@ test('resolveDistAsset serves static files, SPA fallback routes, and blocks path
   }
 });
 
-test('buildIframeWindowControlsScript injects [홈 최소화 최대화 닫기] icons and drag handlers for OnlyOffice and RHWP headers', () => {
+test('buildIframeWindowControlsScript drops custom window buttons and 120Hz drag, keeps Korean fonts', () => {
   const script = buildIframeWindowControlsScript();
-  for (const label of ['홈', '최소화', '최대화', '닫기']) {
-    assert.ok(script.includes(`label: '${label}'`), `Missing button label ${label}`);
+  for (const removed of [
+    'createControlsBar',
+    'installHeaderDrag',
+    'sejong-win-btn',
+    'sejong-win-controls',
+    'drag-start',
+    'drag-end',
+    'sejong-desktop:window-control',
+    "label: '닫기'",
+  ]) {
+    assert.equal(script.includes(removed), false, `Should not contain ${removed}`);
   }
-  for (const action of ['home', 'minimize', 'toggle-maximize', 'close-app', 'drag-start', 'drag-end']) {
-    assert.ok(script.includes(`'${action}'`), `Missing action ${action}`);
+  assert.ok(script.includes('ensureKoreanFontAliasesCss'));
+  assert.ok(script.includes('NanumGothic-Regular.ttf'));
+  assert.ok(script.includes('sejong-kr-font-aliases-style'));
+  assert.doesNotThrow(() => new Function(script));
+});
+
+test('buildIframeWindowControlsScript hides RHWP duplicates but never #menu-bar, and reports header themes', () => {
+  const script = buildIframeWindowControlsScript();
+  assert.match(script, /#rhwp-embed-close-btn, #rhwp-embed-doc-title \{ display: none !important; \}/);
+  assert.doesNotMatch(script, /#menu-bar\s*\{[^}]*display:\s*none/);
+  assert.ok(script.includes('#menu-bar > #toolbox-basic-toggle { margin-left: auto !important; }'));
+  assert.ok(script.includes("getElementById('menu-bar')"));
+  assert.ok(script.includes("sendHeaderTheme('rhwp'"));
+  assert.ok(script.includes("sendHeaderTheme('office'"));
+  assert.ok(script.includes("'sejong-desktop:header-theme'"));
+  assert.ok(script.includes('getComputedStyle'));
+  assert.ok(script.includes('lastThemeKey'));
+});
+
+test('buildIframeWindowControlsScript hides OnlyOffice #app-title with display:none, adjusts #file-menu-panel, and bridges undo/redo', () => {
+  const script = buildIframeWindowControlsScript();
+  assert.ok(script.includes('#app-title { display: none !important; }'));
+  assert.ok(script.includes('#file-menu-panel { top: 28px !important; }'));
+  assert.ok(script.includes('#slot-btn-close { display: none !important; }'));
+  assert.ok(script.includes("new Event('resize')"));
+  assert.ok(script.includes('requestAnimationFrame'));
+  assert.ok(script.includes('#toolbar .header'));
+  assert.ok(script.includes('.header-background-color'));
+  assert.ok(script.includes('#slot-btn-dt-undo button'));
+  assert.ok(script.includes('#slot-btn-dt-redo button'));
+  assert.ok(script.includes("'sejong-desktop:editor-action'"));
+  assert.ok(script.includes("'sejong-desktop:editor-actions-state'"));
+  assert.ok(script.includes('event.source !== window.parent'));
+  assert.ok(script.includes('btn.click()'));
+});
+
+test('buildIframeWindowControlsScript undo/redo bridge clicks enabled buttons and reports state', () => {
+  const posted = [];
+  const messageHandlers = [];
+  const makeBtn = (disabled) => ({
+    disabled,
+    clicks: 0,
+    classList: { contains: () => false },
+    parentElement: { classList: { contains: () => false } },
+    click() {
+      this.clicks += 1;
+    },
+  });
+  const undoBtn = makeBtn(false);
+  const redoBtn = makeBtn(true);
+  const doc = {
+    body: {},
+    head: { appendChild() {} },
+    documentElement: {},
+    getElementById: (id) => (id === 'box-document-title' ? {ownerDocument: doc} : null),
+    createElement: () => ({}),
+    querySelector: (sel) =>
+      sel === '#slot-btn-dt-undo button' ? undoBtn : sel === '#slot-btn-dt-redo button' ? redoBtn : null,
+  };
+  const parentWin = { postMessage() {} };
+  const fakeWindow = {
+    document: doc,
+    parent: parentWin,
+    frames: [],
+    top: { postMessage: (m) => posted.push(m) },
+    addEventListener: (type, fn) => type === 'message' && messageHandlers.push(fn),
+    dispatchEvent() {},
+    getComputedStyle: () => ({ backgroundColor: 'rgb(68, 105, 149)', color: 'rgb(255, 255, 255)' }),
+  };
+  doc.defaultView = fakeWindow;
+  const script = buildIframeWindowControlsScript();
+  new Function(
+    'window',
+    'document',
+    'location',
+    'MutationObserver',
+    'Event',
+    'setInterval',
+    'setTimeout',
+    'clearInterval',
+    script,
+  )(
+    fakeWindow,
+    doc,
+    { pathname: '/' },
+    class {
+      observe() {}
+    },
+    class {},
+    () => 1,
+    () => 1,
+    () => {},
+  );
+
+  assert.deepEqual(
+    posted.find((m) => m.type === 'sejong-desktop:header-theme'),
+    {
+      type: 'sejong-desktop:header-theme',
+      source: 'office',
+      backgroundColor: 'rgb(68, 105, 149)',
+      color: 'rgb(255, 255, 255)',
+    },
+  );
+  assert.deepEqual(posted.find((m) => m.type === 'sejong-desktop:editor-actions-state'), {
+    type: 'sejong-desktop:editor-actions-state',
+    canUndo: true,
+    canRedo: false,
+  });
+
+  const send = (data, source = parentWin) => messageHandlers.forEach((fn) => fn({ data, source }));
+  send({ type: 'sejong-desktop:editor-action', action: 'undo' });
+  send({ type: 'sejong-desktop:editor-action', action: 'redo' });
+  send({ type: 'sejong-desktop:editor-action', action: 'undo' }, {});
+  assert.equal(undoBtn.clicks, 1);
+  assert.equal(redoBtn.clicks, 0);
+});
+
+test('buildIframeWindowControlsScript re-reports action state via MutationObserver on late-mounted redo button and disabled flips, and falls back across transparent colors', () => {
+  const posted = [];
+  const observers = [];
+  let resizeCount = 0;
+  let rafCallbacks = [];
+  const makeBtn = (disabled) => ({
+    disabled,
+    classList: { contains: () => false },
+    parentElement: { classList: { contains: () => false } },
+    click() {},
+  });
+  const undoBtn = makeBtn(false);
+  let redoBtn = null;
+  const titleContainer = { ownerDocument: null, color: 'rgba(0, 0, 0, 0.0)' };
+  const fallbackHeader = { ownerDocument: null, color: 'rgb(0 0 0 / 0%)' };
+  const ribbonHeader = { ownerDocument: null, color: 'rgb(58, 128, 86)' };
+
+  const doc = {
+    body: {},
+    head: { appendChild() {} },
+    documentElement: {},
+    getElementById: (id) => {
+      if (id === 'app-title') return { ownerDocument: doc };
+      if (id === 'box-document-title') return titleContainer;
+      return null;
+    },
+    createElement: () => ({}),
+    querySelector: (sel) => {
+      if (sel === '#slot-btn-dt-undo button') return undoBtn;
+      if (sel === '#slot-btn-dt-redo button') return redoBtn;
+      if (sel === '#toolbar .header') return fallbackHeader;
+      if (sel === '.header-background-color') return ribbonHeader;
+      return null;
+    },
+  };
+  titleContainer.ownerDocument = doc;
+  fallbackHeader.ownerDocument = doc;
+  ribbonHeader.ownerDocument = doc;
+
+  const fakeWindow = {
+    document: doc,
+    parent: {},
+    frames: [],
+    top: { postMessage: (m) => posted.push(m) },
+    addEventListener() {},
+    dispatchEvent() {
+      resizeCount += 1;
+    },
+    requestAnimationFrame(cb) {
+      rafCallbacks.push(cb);
+    },
+    getComputedStyle: (el) => ({
+      backgroundColor: el.color || 'rgb(0 0 0 / 0)',
+      color: 'rgb(255, 255, 255)',
+    }),
+  };
+  doc.defaultView = fakeWindow;
+
+  class FakeMutationObserver {
+    constructor(cb) {
+      this.cb = cb;
+      this.targets = [];
+      observers.push(this);
+    }
+    observe(target, opts) {
+      this.targets.push({ target, opts });
+    }
+    disconnect() {}
+    trigger() {
+      this.cb();
+    }
   }
-  assert.ok(script.includes('<svg'));
-  assert.ok(script.includes('#rhwp-embed-close-btn'));
-  assert.ok(script.includes('#slot-btn-close'));
-  assert.ok(script.includes('#title-doc-name:disabled'));
-  assert.ok(script.includes('#toolbox-basic-toggle'));
-  assert.ok(script.includes('insertBefore(toggleBtn, bar)'));
+
+  const script = buildIframeWindowControlsScript();
+  new Function(
+    'window',
+    'document',
+    'location',
+    'MutationObserver',
+    'Event',
+    'setInterval',
+    'setTimeout',
+    'clearInterval',
+    script,
+  )(
+    fakeWindow,
+    doc,
+    { pathname: '/' },
+    FakeMutationObserver,
+    class {},
+    () => 1,
+    () => 1,
+    () => {},
+  );
+
+  // Transparent #box-document-title (rgba(..., 0.0)) and #toolbar .header (rgb(... / 0%)) are skipped;
+  // falls back to .header-background-color.
+  assert.deepEqual(
+    posted.find((m) => m.type === 'sejong-desktop:header-theme'),
+    {
+      type: 'sejong-desktop:header-theme',
+      source: 'office',
+      backgroundColor: 'rgb(58, 128, 86)',
+      color: 'rgb(255, 255, 255)',
+    },
+  );
+
+  // Resize was dispatched immediately and scheduled via requestAnimationFrame.
+  assert.equal(resizeCount, 1);
+  assert.equal(rafCallbacks.length, 1);
+  rafCallbacks.forEach((cb) => cb());
+  assert.equal(resizeCount, 2);
+
+  // Initial state: only undo exists and is enabled.
+  const actionStates = () => posted.filter((m) => m.type === 'sejong-desktop:editor-actions-state');
+  assert.deepEqual(actionStates(), [
+    { type: 'sejong-desktop:editor-actions-state', canUndo: true, canRedo: false },
+  ]);
+
+  // Action observer watches container subtree with childList + attributes so late-mounted redo is caught.
+  const actionObs = observers.find((o) =>
+    o.targets.some((t) => t.target === titleContainer && t.opts?.subtree && t.opts?.childList),
+  );
+  assert.ok(actionObs, 'Expected MutationObserver on #box-document-title with subtree+childList');
+
+  // Late mount of redo button (enabled)
+  redoBtn = makeBtn(false);
+  actionObs.trigger();
+  assert.deepEqual(actionStates().at(-1), {
+    type: 'sejong-desktop:editor-actions-state',
+    canUndo: true,
+    canRedo: true,
+  });
+
+  // Flip undo button disabled attribute
+  undoBtn.disabled = true;
+  actionObs.trigger();
+  assert.deepEqual(actionStates().at(-1), {
+    type: 'sejong-desktop:editor-actions-state',
+    canUndo: false,
+    canRedo: true,
+  });
+});
+
+test('buildNativeTitlebarWindowOptions uses hidden titlebar with traffic lights on macOS and overlay elsewhere', () => {
+  const mac = buildNativeTitlebarWindowOptions({ platform: 'darwin', isDark: false });
+  assert.equal(mac.frame, undefined);
+  assert.equal(mac.titleBarStyle, 'hidden');
+  assert.equal(mac.backgroundColor, '#ffffff');
+  assert.deepEqual(mac.trafficLightPosition, { x: 12, y: 12 });
+  assert.equal(mac.titleBarOverlay, undefined);
+
+  const win = buildNativeTitlebarWindowOptions({ platform: 'win32', isDark: true });
+  assert.equal(win.frame, undefined);
+  assert.equal(win.titleBarStyle, 'hidden');
+  assert.equal(win.backgroundColor, '#1f1f1f');
+  assert.equal(win.trafficLightPosition, undefined);
+  assert.deepEqual(win.titleBarOverlay, { color: '#1f1f1f', symbolColor: '#f5f5f5', height: 36 });
+  assert.equal(TITLEBAR_HEIGHT, 36);
+  assert.deepEqual(buildNativeTitlebarWindowOptions({ platform: 'linux', isDark: false }).titleBarOverlay, {
+    color: '#ffffff',
+    symbolColor: '#242424',
+    height: 36,
+  });
+});
+
+test('normalizeHexColor accepts #rgb, #rrggbb, #rrggbbaa and falls back on invalid input', () => {
+  assert.equal(normalizeHexColor('#ABC', '#000000'), '#aabbcc');
+  assert.equal(normalizeHexColor('#3A8056', '#000000'), '#3a8056');
+  assert.equal(normalizeHexColor('  #3a805680 ', '#000000'), '#3a805680');
+  for (const bad of ['red', '#12', '#12345', '3a8056', 'rgb(1,2,3)', '', null, undefined, 42]) {
+    assert.equal(normalizeHexColor(bad, '#fallback'), '#fallback');
+  }
+});
+
+test('applyTitleBarOverlay calls setTitleBarOverlay safely with normalized colors', () => {
+  const calls = [];
+  const win = { isDestroyed: () => false, setTitleBarOverlay: (o) => calls.push(o) };
+  assert.equal(applyTitleBarOverlay(win, { color: '#ABC', symbolColor: '#fff' }), true);
+  assert.deepEqual(calls[0], { color: '#aabbcc', symbolColor: '#ffffff', height: 36 });
+  assert.equal(applyTitleBarOverlay(win, { color: 'nope' }), true);
+  assert.deepEqual(calls[1], { color: '#ffffff', symbolColor: '#242424', height: 36 });
+
+  assert.equal(applyTitleBarOverlay(null, {}), false);
+  assert.equal(applyTitleBarOverlay({ isDestroyed: () => true, setTitleBarOverlay: () => calls.push('x') }, {}), false);
+  assert.equal(applyTitleBarOverlay({ isDestroyed: () => false }, {}), false);
+  assert.equal(
+    applyTitleBarOverlay(
+      {
+        isDestroyed: () => false,
+        setTitleBarOverlay: () => {
+          throw new Error('unsupported');
+        },
+      },
+      {},
+    ),
+    false,
+  );
+  assert.equal(calls.length, 2);
 });
 
 test('patchRhwpOriginCheck allows app:// parent origin in RHWP Studio bridge and is idempotent', () => {
@@ -1040,6 +1364,47 @@ test('main.cjs wires writeFileAtomically, app logger events, and multi-window cl
   assert.doesNotMatch(windowCloseSource, /app\.quit\(\)|confirmedAppExit\s*=/);
 });
 
+test('main.cjs and preload.cjs wire the native titlebar and drop the 120Hz polling drag', () => {
+  const mainSource = readFileSync(path.join(desktopRoot, 'src/main.cjs'), 'utf8');
+  const preloadSource = readFileSync(path.join(desktopRoot, 'src/preload.cjs'), 'utf8');
+
+  assert.doesNotMatch(mainSource, /frame:\s*false/);
+  assert.match(mainSource, /\.\.\.buildNativeTitlebarWindowOptions\(\{[\s\S]*platform:\s*process\.platform[\s\S]*nativeTheme\.shouldUseDarkColors/);
+  assert.match(mainSource, /nativeTheme,/);
+  assert.doesNotMatch(mainSource, /\bscreen[,.]|getCursorScreenPoint/);
+  for (const removed of ['activeDrags', 'stopWindowDrag', 'sejong:window-drag-start', 'sejong:window-drag-move', 'sejong:window-drag-end']) {
+    assert.equal(mainSource.includes(removed), false, `main.cjs still has ${removed}`);
+    assert.equal(preloadSource.includes(removed), false, `preload.cjs still has ${removed}`);
+  }
+  for (const removed of ['startWindowDrag', 'moveWindowDrag', 'endWindowDrag']) {
+    assert.equal(preloadSource.includes(removed), false);
+  }
+
+  assert.match(mainSource, /checkingClose:\s*false,/);
+  assert.match(mainSource, /app\.on\('before-quit',\s*\(event\)\s*=>/);
+  assert.match(mainSource, /handleAppBeforeQuit\(\{[\s\S]*queryUnsaved:\s*queryWindowUnsavedChanges/);
+  assert.match(mainSource, /win\.on\('close',\s*\(event\)\s*=>/);
+  assert.match(mainSource, /handleNativeWindowClose\(\{[\s\S]*queryUnsaved:\s*queryWindowUnsavedChanges/);
+  assert.match(mainSource, /confirmDiscard:[\s\S]*focusAndConfirmWindow\(target, getUnsavedChangesDialogOptions\('close'\)\)/);
+  assert.ok(mainSource.includes("win.on('enter-full-screen', notifyFullScreenState)"));
+  assert.ok(mainSource.includes("win.on('leave-full-screen', notifyFullScreenState)"));
+  assert.ok(mainSource.includes("'sejong:window-fullscreen-changed', win.isFullScreen()"));
+  assert.match(mainSource, /ipcMain\.handle\('sejong:window-is-fullscreen'[\s\S]*Boolean\(win && win\.isFullScreen\(\)\)/);
+  assert.match(mainSource, /ipcMain\.handle\('sejong:window-set-titlebar-theme'[\s\S]*applyTitleBarOverlay\(win, theme\)/);
+  // Existing window IPC stays for compatibility
+  for (const channel of ['window-close', 'window-minimize', 'window-toggle-maximize', 'window-is-maximized']) {
+    assert.ok(mainSource.includes(`'sejong:${channel}'`), `missing ${channel}`);
+  }
+  // will-prevent-unload stays as fallback
+  assert.ok(mainSource.includes("'will-prevent-unload'"));
+
+  assert.ok(preloadSource.includes('platform: process.platform'));
+  assert.ok(preloadSource.includes("isWindowFullScreen: () => ipcRenderer.invoke('sejong:window-is-fullscreen')"));
+  assert.ok(preloadSource.includes("ipcRenderer.on('sejong:window-fullscreen-changed', listener)"));
+  assert.ok(preloadSource.includes("ipcRenderer.removeListener('sejong:window-fullscreen-changed', listener)"));
+  assert.ok(preloadSource.includes("setTitleBarTheme: (theme) => ipcRenderer.invoke('sejong:window-set-titlebar-theme', theme)"));
+});
+
 function createFakeWindow() {
   return {
     closeCalls: 0,
@@ -1095,6 +1460,300 @@ test('requestSingleWindowClose and shouldBypassUnloadGuard tolerate a missing wi
   assert.equal(win.closeCalls, 1);
   assert.equal(windowStates.size, 0);
   assert.equal(shouldBypassUnloadGuard({ confirmedAppExit: false, state: undefined }), false);
+});
+
+function createNativeCloseHarness({ dirty = false, allowed = true, windowIds = [1, 2] } = {}) {
+  const wins = new Map();
+  const windowStates = new Map();
+  for (const id of windowIds) {
+    wins.set(id, { ...createFakeWindow(), id });
+    windowStates.set(id, { confirmedClose: false, checkingClose: false });
+  }
+  const calls = { query: 0, confirm: 0 };
+  const makeEvent = () => ({
+    prevented: 0,
+    preventDefault() {
+      this.prevented += 1;
+    },
+  });
+  const run = (id, overrides = {}) => {
+    const event = makeEvent();
+    const promise = handleNativeWindowClose({
+      event,
+      win: wins.get(id),
+      wcId: id,
+      windowStates,
+      confirmedAppExit: false,
+      queryUnsaved: async () => {
+        calls.query += 1;
+        return dirty;
+      },
+      confirmDiscard: async () => {
+        calls.confirm += 1;
+        return allowed;
+      },
+      logger: { log() {} },
+      ...overrides,
+    });
+    return { event, promise };
+  };
+  return { wins, windowStates, calls, run };
+}
+
+test('handleNativeWindowClose closes a clean window without asking', async () => {
+  const h = createNativeCloseHarness({ dirty: false });
+  const { event, promise } = h.run(1);
+  await promise;
+  assert.equal(event.prevented, 1);
+  assert.equal(h.calls.query, 1);
+  assert.equal(h.calls.confirm, 0);
+  assert.equal(h.wins.get(1).closeCalls, 1);
+  assert.equal(h.wins.get(2).closeCalls, 0);
+  assert.equal(h.windowStates.get(1).confirmedClose, true);
+});
+
+test('handleNativeWindowClose keeps a dirty window open when the user cancels, then allows retry', async () => {
+  const h = createNativeCloseHarness({ dirty: true, allowed: false });
+  const first = h.run(1);
+  await first.promise;
+  assert.equal(h.calls.confirm, 1);
+  assert.equal(h.wins.get(1).closeCalls, 0);
+  assert.equal(h.windowStates.get(1).checkingClose, false);
+  assert.equal(h.windowStates.get(1).confirmedClose, false);
+  await h.run(1).promise;
+  assert.equal(h.calls.confirm, 2);
+});
+
+test('handleNativeWindowClose closes only that window after the user confirms discard', async () => {
+  const h = createNativeCloseHarness({ dirty: true, allowed: true });
+  await h.run(2).promise;
+  assert.equal(h.calls.confirm, 1);
+  assert.equal(h.wins.get(2).closeCalls, 1);
+  assert.equal(h.wins.get(1).closeCalls, 0);
+  assert.equal(h.windowStates.get(2).confirmedClose, true);
+  assert.equal(h.windowStates.get(1).confirmedClose, false);
+  // The follow-up close event from win.close() passes straight through
+  const again = h.run(2);
+  assert.equal(await again.promise, 'bypass');
+  assert.equal(again.event.prevented, 0);
+});
+
+test('handleNativeWindowClose ignores re-entrant close while a check is running', async () => {
+  const h = createNativeCloseHarness({ dirty: true, allowed: true });
+  const first = h.run(1);
+  const second = h.run(1);
+  assert.equal(second.event.prevented, 1);
+  assert.equal(await second.promise, 'busy');
+  await first.promise;
+  assert.equal(h.calls.query, 1);
+  assert.equal(h.calls.confirm, 1);
+  assert.equal(h.wins.get(1).closeCalls, 1);
+});
+
+test('handleNativeWindowClose bypasses when the whole app is exiting or the window is already confirmed', async () => {
+  const h = createNativeCloseHarness({ dirty: true });
+  const exiting = h.run(1, { confirmedAppExit: true });
+  assert.equal(await exiting.promise, 'bypass');
+  assert.equal(exiting.event.prevented, 0);
+  h.windowStates.get(2).confirmedClose = true;
+  const confirmed = h.run(2);
+  assert.equal(await confirmed.promise, 'bypass');
+  assert.equal(confirmed.event.prevented, 0);
+  assert.equal(h.calls.query, 0);
+});
+
+test('handleNativeWindowClose stops when the window is destroyed during the check and resets state on errors', async () => {
+  const h = createNativeCloseHarness({ dirty: true });
+  const destroyed = h.run(1, {
+    queryUnsaved: async () => {
+      h.wins.get(1).destroyed = true;
+      return true;
+    },
+  });
+  assert.equal(await destroyed.promise, 'destroyed');
+  assert.equal(h.calls.confirm, 0);
+  assert.equal(h.wins.get(1).closeCalls, 0);
+
+  const failing = h.run(2, {
+    queryUnsaved: async () => {
+      throw new Error('ipc failed');
+    },
+  });
+  assert.equal(await failing.promise, 'error');
+  assert.equal(h.windowStates.get(2).checkingClose, false);
+  assert.equal(h.wins.get(2).closeCalls, 0);
+});
+
+test('handleNativeWindowClose bypasses when the window is missing from windowStates to avoid re-entry loops', async () => {
+  const h = createNativeCloseHarness({ dirty: true });
+  const strayWin = { ...createFakeWindow(), id: 999 };
+  const event = {
+    prevented: 0,
+    preventDefault() {
+      this.prevented += 1;
+    },
+  };
+  const outcome = await handleNativeWindowClose({
+    event,
+    win: strayWin,
+    wcId: 999,
+    windowStates: h.windowStates,
+    confirmedAppExit: false,
+    queryUnsaved: async () => {
+      h.calls.query += 1;
+      return true;
+    },
+    confirmDiscard: async () => {
+      h.calls.confirm += 1;
+      return true;
+    },
+    logger: { log() {} },
+  });
+  assert.equal(outcome, 'bypass');
+  assert.equal(event.prevented, 0);
+  assert.equal(h.calls.query, 0);
+  assert.equal(strayWin.closeCalls, 0);
+});
+
+function createBeforeQuitHarness({ dirtyById = {}, allowedById = {} } = {}) {
+  const win1 = { ...createFakeWindow(), id: 1 };
+  const win2 = { ...createFakeWindow(), id: 2 };
+  let confirmedAppExit = false;
+  let checkingAppQuit = false;
+  let quitCalls = 0;
+  const queried = [];
+  const confirmed = [];
+  const makeEvent = () => ({
+    prevented: 0,
+    preventDefault() {
+      this.prevented += 1;
+    },
+  });
+  const run = (overrides = {}) => {
+    const event = makeEvent();
+    const promise = handleAppBeforeQuit({
+      event,
+      isConfirmedAppExit: () => confirmedAppExit,
+      isCheckingAppQuit: () => checkingAppQuit,
+      setCheckingAppQuit: (v) => {
+        checkingAppQuit = Boolean(v);
+      },
+      setConfirmedAppExit: (v) => {
+        confirmedAppExit = Boolean(v);
+      },
+      getWindows: () => [win1, win2],
+      queryUnsaved: async (w) => {
+        queried.push(w.id);
+        return Boolean(dirtyById[w.id]);
+      },
+      confirmDiscard: async (w) => {
+        confirmed.push(w.id);
+        return allowedById[w.id] !== false;
+      },
+      quitApp: () => {
+        quitCalls += 1;
+      },
+      logger: { log() {} },
+      ...overrides,
+    });
+    return { event, promise };
+  };
+  return {
+    win1,
+    win2,
+    queried,
+    confirmed,
+    get confirmedAppExit() {
+      return confirmedAppExit;
+    },
+    set confirmedAppExit(v) {
+      confirmedAppExit = v;
+    },
+    get checkingAppQuit() {
+      return checkingAppQuit;
+    },
+    get quitCalls() {
+      return quitCalls;
+    },
+    run,
+  };
+}
+
+test('handleAppBeforeQuit quits cleanly when all windows are clean', async () => {
+  const h = createBeforeQuitHarness({ dirtyById: { 1: false, 2: false } });
+  const { event, promise } = h.run();
+  const outcome = await promise;
+  assert.equal(outcome, 'quit');
+  assert.equal(event.prevented, 1);
+  assert.deepEqual(h.queried, [1, 2]);
+  assert.deepEqual(h.confirmed, []);
+  assert.equal(h.confirmedAppExit, true);
+  assert.equal(h.checkingAppQuit, false);
+  assert.equal(h.quitCalls, 1);
+});
+
+test('handleAppBeforeQuit cancels app quit when user rejects discard on the second dirty window and resets checking flag', async () => {
+  const h = createBeforeQuitHarness({
+    dirtyById: { 1: false, 2: true },
+    allowedById: { 2: false },
+  });
+  const { event, promise } = h.run();
+  const outcome = await promise;
+  assert.equal(outcome, 'cancelled');
+  assert.equal(event.prevented, 1);
+  assert.deepEqual(h.queried, [1, 2]);
+  assert.deepEqual(h.confirmed, [2]);
+  assert.equal(h.confirmedAppExit, false);
+  assert.equal(h.checkingAppQuit, false);
+  assert.equal(h.quitCalls, 0);
+});
+
+test('handleAppBeforeQuit confirms app exit and calls quitApp when user approves dirty window discard', async () => {
+  const h = createBeforeQuitHarness({
+    dirtyById: { 1: true, 2: true },
+    allowedById: { 1: true, 2: true },
+  });
+  const { event, promise } = h.run();
+  const outcome = await promise;
+  assert.equal(outcome, 'quit');
+  assert.equal(event.prevented, 1);
+  assert.deepEqual(h.queried, [1, 2]);
+  assert.deepEqual(h.confirmed, [1, 2]);
+  assert.equal(h.confirmedAppExit, true);
+  assert.equal(h.checkingAppQuit, false);
+  assert.equal(h.quitCalls, 1);
+});
+
+test('handleAppBeforeQuit guards against re-entrant Cmd+Q and bypasses once confirmedAppExit is true', async () => {
+  let releaseFirstWindow;
+  const h = createBeforeQuitHarness({ dirtyById: { 1: false, 2: false } });
+  const slowFirst = h.run({
+    queryUnsaved: (w) => {
+      h.queried.push(w.id);
+      if (w.id === 1) {
+        return new Promise((resolve) => {
+          releaseFirstWindow = () => resolve(false);
+        });
+      }
+      return Promise.resolve(false);
+    },
+  });
+  const dup = h.run();
+  assert.equal(dup.event.prevented, 1);
+  assert.equal(await dup.promise, 'busy');
+  assert.equal(h.checkingAppQuit, true);
+
+  releaseFirstWindow();
+  assert.equal(await slowFirst.promise, 'quit');
+  assert.equal(h.checkingAppQuit, false);
+  assert.equal(h.confirmedAppExit, true);
+  assert.equal(h.quitCalls, 1);
+
+  // Follow-up before-quit after confirmedAppExit=true passes straight through without preventDefault
+  const passThrough = h.run();
+  assert.equal(await passThrough.promise, 'bypass');
+  assert.equal(passThrough.event.prevented, 0);
+  assert.equal(h.quitCalls, 1);
 });
 
 test('iworkPackage packs macOS iWork package directories into valid ZIP bytes and rejects plain directories', async () => {

@@ -7,6 +7,7 @@ import {
   ref,
 } from 'vue';
 import DesktopWindowControls from '@/components/DesktopWindowControls.vue';
+import { useDesktopTitleBar } from '@/composables/useDesktopTitleBar';
 import { APP_LATEST_RELEASE_URL } from '@/config/app';
 import { SCENE_PRESETS } from '@/integrations/model3d/o3dv';
 import type {
@@ -105,6 +106,12 @@ const infoOpen = defineModel<boolean>('infoOpen', { required: true });
 const printOpen = defineModel<boolean>('printOpen', { required: true });
 
 const isDesktop = computed(() => Boolean(window.sejongDesktop));
+
+// Desktop: the integrated titlebar carries the file name and the home chip.
+useDesktopTitleBar(
+  () => ({ title: props.filename, showHome: true, onHome: () => emit('home') }),
+  { priority: -1 },
+);
 
 const popover = ref<HTMLElement | null>(null);
 const openMenu = ref<MenuId | null>(null);
@@ -416,7 +423,13 @@ defineExpose({ closeMenu });
       </template>
     </div>
 
-    <p class="v3d-toolbar__title" :title="props.filename">{{ props.filename }}</p>
+    <p
+      class="v3d-toolbar__title"
+      :title="!isDesktop ? props.filename : undefined"
+      :aria-hidden="isDesktop || undefined"
+    >
+      {{ !isDesktop ? props.filename : '' }}
+    </p>
 
     <div class="v3d-toolbar__links">
       <a

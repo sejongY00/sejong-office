@@ -140,7 +140,6 @@
   border-bottom: 1px solid var(--v3d-border);
   background: var(--v3d-surface);
   user-select: none;
-  -webkit-app-region: drag;
 }
 
 .v3d-toolbar__tools {

@@ -3,14 +3,15 @@ import { nextTick, onActivated, onMounted, onUnmounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { createEditor, type RhwpEditor } from '@rhwp/editor';
 import AppShell from '@/components/AppShell.vue';
-import DesktopWindowControls from '@/components/DesktopWindowControls.vue';
 import EditorErrorState from '@/components/EditorErrorState.vue';
 import FileChangedBanner from '@/components/FileChangedBanner.vue';
+import { useDesktopTitleBar, type TitleBarThemeOverride } from '@/composables/useDesktopTitleBar';
 import { useFileChangeWatch } from '@/composables/useFileChangeWatch';
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard';
 import { AppError } from '@/utils/appError';
 import { extensionOf, isHwp, RHWP_STUDIO_URL } from '@/config/app';
 import { saveFile } from '@/utils/fileAccess';
+import { isEventFromFrame } from '@/utils/frameOrigin';
 import { usePageTitle, type DocumentSaveStatus } from '@/composables/usePageTitle';
 import { recordRecentFile } from '@/composables/useRecentFiles';
 import { useSaveShortcut } from '@/composables/useSaveShortcut';
@@ -60,8 +61,24 @@ const { changed: diskChanged, reloadFromDisk, keepMine } = useFileChangeWatch(
   },
 );
 
+// Live #menu-bar color reported by the RHWP studio frame (desktop only).
+const headerTheme = ref<TitleBarThemeOverride | null>(null);
+
 usePageTitle(filename, { status: saveStatus });
 useSaveShortcut(() => void onSave());
+useDesktopTitleBar(() => ({
+  title: filename.value,
+  saveStatus: saveStatus.value,
+  showHome: true,
+  onHome: () => void onClose(),
+  themeFilename: filename.value || 'document.hwp',
+  themeOverride: headerTheme.value,
+  quickActions: {
+    showSave: opened.value,
+    saving: saving.value,
+    onSave: () => void onSave(),
+  },
+}));
 
 const studioOrigin = new URL(RHWP_STUDIO_URL, window.location.href).origin;
 
@@ -69,19 +86,15 @@ function onStudioMessage(event: MessageEvent) {
   if (event.origin !== studioOrigin) return;
   const data = event.data as {
     type?: string;
-    action?: string;
-    screenX?: number;
-    screenY?: number;
     status?: DocumentSaveStatus;
+    backgroundColor?: string;
+    color?: string;
   } | null;
-  if (data?.type === 'sejong-desktop:window-control') {
-    if (data.action === 'home') void onClose();
-    else if (data.action === 'minimize') void window.sejongDesktop?.minimizeWindow?.();
-    else if (data.action === 'toggle-maximize') void window.sejongDesktop?.toggleMaximizeWindow?.();
-    else if (data.action === 'close-app') void onCloseApp();
-    else if (data.action === 'drag-start') window.sejongDesktop?.startWindowDrag?.(Number(data.screenX) || 0, Number(data.screenY) || 0);
-    else if (data.action === 'drag-move') window.sejongDesktop?.moveWindowDrag?.(Number(data.screenX) || 0, Number(data.screenY) || 0);
-    else if (data.action === 'drag-end') window.sejongDesktop?.endWindowDrag?.();
+  if (data?.type === 'sejong-desktop:header-theme') {
+    if (!isEventFromFrame(event.source, editor?.element.contentWindow)) return;
+    if (typeof data.backgroundColor === 'string') {
+      headerTheme.value = { backgroundColor: data.backgroundColor, color: data.color };
+    }
     return;
   }
   if (event.source !== editor?.element.contentWindow) return;
@@ -242,23 +255,11 @@ async function onClose() {
   clearHwpFile();
   void router.push({ name: 'home' });
 }
-
-async function onCloseApp() {
-  if (!(await confirmDiscard('close'))) return;
-  void window.sejongDesktop?.closeApp?.();
-}
 </script>
 
 <template>
   <AppShell :editor="true">
     <div class="editor-page">
-      <div v-if="error || !opened" class="editor-win-bar">
-        <DesktopWindowControls
-          :show-browser-close="false"
-          :before-close-app="() => confirmDiscard('close')"
-          @home="onClose"
-        />
-      </div>
       <FileChangedBanner v-if="diskChanged" @reload="reloadFromDisk" @keep="keepMine" />
       <p v-if="saveError" class="editor-error" role="alert">{{ saveError }}</p>
 
@@ -282,21 +283,6 @@ async function onCloseApp() {
   min-height: 0;
   height: 100%;
   background: var(--canvas);
-}
-
-.editor-win-bar {
-  flex: 0 0 auto;
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  padding: 0.35rem 0.75rem;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
-  -webkit-app-region: drag;
-}
-
-.editor-win-bar:empty {
-  display: none;
 }
 
 .editor-error {

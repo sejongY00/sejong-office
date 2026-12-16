@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router';
 import gplLicenseRaw from '../../../../LICENSE?raw';
 import thirdPartyNoticesRaw from '../../../../THIRD-PARTY-NOTICES.md?raw';
 import AppShell from '@/components/AppShell.vue';
-import DesktopWindowControls from '@/components/DesktopWindowControls.vue';
+import { useDesktopTitleBar } from '@/composables/useDesktopTitleBar';
 import { usePageTitle } from '@/composables/usePageTitle';
 import { APP_DISPLAY_NAME, APP_GIT_URL, APP_NAME } from '@/config/app';
 import {
@@ -14,6 +14,12 @@ import {
 
 const router = useRouter();
 usePageTitle('오픈소스 라이선스');
+const isDesktop = Boolean(window.sejongDesktop);
+useDesktopTitleBar(() => ({
+  title: '오픈소스 라이선스',
+  showHome: true,
+  onHome: () => void router.push({ name: 'home' }),
+}));
 
 const repoBaseUrl = APP_GIT_URL.replace(/\/+$/, '');
 const licenseFileUrl = repoBaseUrl ? `${repoBaseUrl}/blob/main/LICENSE` : '';
@@ -79,7 +85,7 @@ async function onThirdPartyToggle(event: Event) {
 
 <template>
   <AppShell>
-    <div class="licenses__topbar">
+    <div v-if="!isDesktop" class="licenses__topbar">
       <div class="licenses__top">
         <RouterLink class="back" to="/" title="홈으로 이동" aria-label="홈으로 이동">
           <svg
@@ -96,10 +102,6 @@ async function onThirdPartyToggle(event: Event) {
             <path d="M10 3.5L5.5 8l4.5 4.5" />
           </svg>
         </RouterLink>
-        <DesktopWindowControls
-          :show-browser-close="false"
-          @home="router.push({ name: 'home' })"
-        />
       </div>
     </div>
     <main class="licenses">

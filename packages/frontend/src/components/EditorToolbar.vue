@@ -2,6 +2,7 @@
 import { computed, onActivated, onDeactivated, onMounted, onUnmounted } from 'vue';
 import DesktopWindowControls from '@/components/DesktopWindowControls.vue';
 import { APP_LATEST_RELEASE_URL } from '@/config/app';
+import { useDesktopTitleBar } from '@/composables/useDesktopTitleBar';
 import {
   formatFilenameWithStatus,
   type DocumentSaveStatus,
@@ -57,14 +58,22 @@ async function confirmIfModified(
   return confirmUnsavedChanges(action);
 }
 
-function confirmBeforeCloseApp(): Promise<boolean> {
-  return confirmIfModified('close');
-}
-
 async function onRequestHome() {
   if (!(await confirmIfModified('leave'))) return;
   emit('close');
 }
+
+// Desktop: the integrated titlebar shows the file name and the home chip. Views with their own
+// titlebar state (priority 0) override this default.
+useDesktopTitleBar(
+  () => ({
+    title: props.filename,
+    saveStatus: props.saveStatus,
+    showHome: true,
+    onHome: onRequestHome,
+  }),
+  { priority: -1 },
+);
 
 function onBeforeUnload(event: BeforeUnloadEvent) {
   if (props.saveStatus !== 'modified') return;
@@ -145,10 +154,10 @@ onUnmounted(stopGuard);
     </div>
     <p
       class="toolbar__title"
-      :title="showFilename ? displayFilename : undefined"
-      :aria-hidden="!showFilename"
+      :title="showFilename && !isDesktop ? displayFilename : undefined"
+      :aria-hidden="!showFilename || isDesktop"
     >
-      {{ showFilename ? displayFilename : '' }}
+      {{ showFilename && !isDesktop ? displayFilename : '' }}
     </p>
     <div class="toolbar__right">
       <div v-if="$slots.right" class="toolbar__right-actions">
@@ -182,10 +191,7 @@ onUnmounted(stopGuard);
           <path d="M8 7.2v3.6M8 4.9h.01" />
         </svg>
       </RouterLink>
-      <DesktopWindowControls
-        :before-close-app="confirmBeforeCloseApp"
-        @home="onRequestHome"
-      />
+      <DesktopWindowControls @home="onRequestHome" />
     </div>
   </header>
 </template>
@@ -203,7 +209,6 @@ onUnmounted(stopGuard);
   background: var(--surface);
   z-index: 2;
   user-select: none;
-  -webkit-app-region: drag;
 }
 
 .toolbar__left {

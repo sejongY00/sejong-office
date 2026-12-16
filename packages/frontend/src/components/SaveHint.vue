@@ -128,7 +128,7 @@ onUnmounted(() => listen(false));
 <style scoped>
 .save-hint {
   position: fixed;
-  inset: 0;
+  inset: var(--desktop-titlebar-height, 0px) 0 0 0;
   z-index: 1000;
   background: rgb(0 0 0 / 45%);
 }

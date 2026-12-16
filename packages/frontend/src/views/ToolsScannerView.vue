@@ -1568,7 +1568,7 @@ const progressPercent = computed(() =>
 
 .settings-modal {
   position: fixed;
-  inset: 0;
+  inset: var(--desktop-titlebar-height, 0px) 0 0 0;
   z-index: 90;
   display: grid;
   place-items: end center;
@@ -1763,7 +1763,7 @@ const progressPercent = computed(() =>
 
 .warp-modal {
   position: fixed;
-  inset: 0;
+  inset: var(--desktop-titlebar-height, 0px) 0 0 0;
   z-index: 95;
   display: grid;
   place-items: center;
@@ -1975,7 +1975,7 @@ const progressPercent = computed(() =>
     display: flex;
     flex-direction: column;
     position: fixed;
-    inset: 0;
+    inset: var(--desktop-titlebar-height, 0px) 0 0 0;
     z-index: 80;
     background: var(--surface);
     color: var(--ink);

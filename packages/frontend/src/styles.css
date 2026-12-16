@@ -53,10 +53,20 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* Desktop app: the fixed integrated titlebar (DesktopTitleBar.vue) occupies the top 36px. */
+:root {
+  --desktop-titlebar-height: 0px;
+}
+
+:root.is-desktop {
+  --desktop-titlebar-height: 36px;
+}
+
 #app {
   width: 100%;
   min-height: 100%;
   height: 100%;
+  padding-top: var(--desktop-titlebar-height);
 }
 
 button,

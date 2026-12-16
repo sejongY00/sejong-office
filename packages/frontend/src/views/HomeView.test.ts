@@ -2,6 +2,7 @@ import { mount, RouterLinkStub } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import { APP_LATEST_RELEASE_URL } from '@/config/app';
+import { resetDesktopTitleBarForTests } from '@/composables/useDesktopTitleBar';
 import HomeView from './HomeView.vue';
 
 function createTestRouter() {
@@ -60,6 +61,7 @@ describe('HomeView topbar release download button', () => {
   const originalMatchMedia = window.matchMedia;
 
   afterEach(() => {
+    resetDesktopTitleBarForTests();
     delete window.sejongDesktop;
     Object.defineProperty(window, 'matchMedia', {
       configurable: true,
@@ -120,16 +122,24 @@ describe('HomeView topbar release download button', () => {
     expect(licenseIndex - downloadIndex).toBe(1);
   });
 
-  it('hides the download link in Electron desktop mode', async () => {
+  it('drops the topbar in Electron desktop mode; the integrated titlebar owns update check and licenses', async () => {
     mockMatchMedia(false);
     window.sejongDesktop = mockDesktopBridge();
     const wrapper = await mountHomeView();
 
     expect(wrapper.find('[data-download-release-link]').exists()).toBe(false);
-    // Desktop mode shows the update check button to the left of License instead
-    const licenseLink = wrapper.find('[aria-label="오픈소스 라이선스"]');
-    expect(licenseLink.exists()).toBe(true);
-    const updateBtn = wrapper.find('.home__actions button[aria-label^="업데이트 확인"]');
-    expect(updateBtn.exists()).toBe(true);
+    expect(wrapper.find('.home__topbar').exists()).toBe(false);
+    expect(wrapper.find('.home__actions').exists()).toBe(false);
+    // The Home screen content itself is still rendered
+    expect(wrapper.find('.home__brand').exists()).toBe(true);
+    wrapper.unmount();
+  });
+
+  it('keeps the web topbar untouched in browser mode', async () => {
+    mockMatchMedia(false);
+    const wrapper = await mountHomeView();
+    expect(wrapper.find('.home__topbar').exists()).toBe(true);
+    expect(wrapper.find('.home__actions [aria-label="오픈소스 라이선스"]').exists()).toBe(true);
+    expect(document.documentElement.classList.contains('is-desktop')).toBe(false);
   });
 });

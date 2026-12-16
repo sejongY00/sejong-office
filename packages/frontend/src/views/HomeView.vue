@@ -2,7 +2,6 @@
 import { computed, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import AppShell from '@/components/AppShell.vue';
-import DesktopWindowControls from '@/components/DesktopWindowControls.vue';
 import FileTypeIcon from '@/components/FileTypeIcon.vue';
 import {
   APP_DISPLAY_NAME,
@@ -10,7 +9,7 @@ import {
   APP_WEB_URL,
   extensionOf,
 } from '@/config/app';
-import { useDesktopUpdate } from '@/composables/useDesktopUpdate';
+import { useDesktopTitleBar } from '@/composables/useDesktopTitleBar';
 import { useOpenDocument } from '@/composables/useOpenDocument';
 import { usePageTitle } from '@/composables/usePageTitle';
 import { useRecentFiles, type RecentFileEntry } from '@/composables/useRecentFiles';
@@ -28,16 +27,11 @@ const {
   clearRecentFiles,
   setRecentFilesDisabled,
 } = useRecentFiles();
-const {
-  updateState,
-  isChecking: checkingUpdate,
-  checkForUpdates,
-} = useDesktopUpdate();
 const isDesktop = Boolean(window.sejongDesktop);
 const logoUrl = '/icons/icon.svg';
 
 const appVersion = computed(() => {
-  const raw = updateState.value?.currentVersion || (typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '');
+  const raw = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '';
   const trimmed = raw.trim().replace(/^v/i, '');
   return trimmed ? `v${trimmed}` : '';
 });
@@ -59,16 +53,14 @@ const versionMetaLine = computed(() =>
     .join(' · '),
 );
 
-const updateButtonAriaLabel = computed(() =>
-  versionMetaLine.value ? `업데이트 확인 (${versionMetaLine.value})` : '업데이트 확인',
-);
-
 const DESKTOP_ACCEPT =
   '.docx,.xlsx,.pptx,.pdf,.hwp,.hwpx,.odt,.ods,.odp,.doc,.xls,.ppt,.rtf,.txt,.csv,.dotx,.xltx,.potx,.pages,.numbers,.key';
 const WEB_ACCEPT =
   '.docx,.xlsx,.pptx,.pdf,.hwp,.hwpx,.odt,.ods,.odp,.doc,.xls,.ppt,.rtf,.txt,.csv,.pages,.numbers,.key,.excalidraw,.mmd,.mermaid,.drawio,.xml,.dxf,.dwg,.ai,.psd,.md,.markdown,.3dm,.3ds,.3mf,.amf,.bim,.brp,.brep,.dae,.fbx,.fcstd,.gltf,.glb,.ifc,.igs,.iges,.stp,.step,.stl,.obj,.off,.ply,.wrl,.zip,.bin,.mtl,.png,.jpg,.jpeg,.webp,.ico';
 
 usePageTitle();
+// Desktop: the integrated titlebar replaces the topbar (app brand left, update check and licenses right).
+useDesktopTitleBar(() => ({ isHome: true, showHome: false }));
 
 const blankTypes: {
   type: BlankDocumentType;
@@ -214,28 +206,9 @@ function formatRecentMeta(entry: RecentFileEntry): string {
 
 <template>
   <AppShell>
-    <header class="home__topbar">
+    <header v-if="!isDesktop" class="home__topbar">
       <div class="home__actions">
-        <span v-if="isDesktop" class="home__tooltip-wrap">
-          <button
-            type="button"
-            class="home__icon-btn"
-            :class="{ 'home__icon-btn--spin': checkingUpdate }"
-            :disabled="checkingUpdate"
-            :aria-label="updateButtonAriaLabel"
-            @click="checkForUpdates"
-          >
-            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.65" />
-              <path d="M13.5 2.5v2.75h-2.75" />
-            </svg>
-          </button>
-          <span class="home__tooltip" role="tooltip">
-            <strong>{{ checkingUpdate ? '업데이트 확인 중…' : '업데이트 확인' }}</strong>
-            <span v-if="versionMetaLine">{{ versionMetaLine }}</span>
-          </span>
-        </span>
-        <span v-else class="home__tooltip-wrap">
+        <span class="home__tooltip-wrap">
           <a
             class="home__icon-btn"
             :href="APP_LATEST_RELEASE_URL"
@@ -268,10 +241,9 @@ function formatRecentMeta(entry: RecentFileEntry): string {
           </RouterLink>
           <span class="home__tooltip" role="tooltip">
             <strong>오픈소스 라이선스</strong>
-            <span v-if="!isDesktop && versionMetaLine">{{ versionMetaLine }}</span>
+            <span v-if="versionMetaLine">{{ versionMetaLine }}</span>
           </span>
         </span>
-        <DesktopWindowControls :show-home="false" :show-browser-close="false" />
       </div>
     </header>
     <main class="home">
@@ -635,16 +607,6 @@ function formatRecentMeta(entry: RecentFileEntry): string {
 .home__icon-btn:hover {
   opacity: 1;
   background: color-mix(in srgb, var(--ink) 8%, transparent);
-}
-
-.home__icon-btn--spin svg {
-  animation: home-spin 0.9s linear infinite;
-}
-
-@keyframes home-spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 
 .section {
