@@ -9,7 +9,6 @@ const outputFile = path.join(frontendDir, 'public', 'THIRD-PARTY-LICENSES.txt');
 
 const FRONTEND_BUNDLED_DEV_DEPS = [
   '@fontsource-variable/noto-sans-kr',
-  '@fontsource/noto-sans-kr',
   '@noto-pdf-ts/fonts-kr',
 ];
 

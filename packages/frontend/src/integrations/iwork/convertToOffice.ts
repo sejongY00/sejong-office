@@ -41,7 +41,7 @@ function escapeXml(value: string): string {
     .replace(/'/g, '&apos;');
 }
 
-function encodeXmlBytes(xml: string): Uint8Array {
+function encodeXmlBytes(xml: string): Uint8Array<ArrayBuffer> {
   return toZipEntryBytes(strToU8(xml));
 }
 

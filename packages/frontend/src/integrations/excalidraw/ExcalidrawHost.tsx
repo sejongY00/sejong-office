@@ -8,9 +8,13 @@ import {
   serializeAsJSON,
 } from '@excalidraw/excalidraw';
 import type {
+  AppState,
   ExcalidrawImperativeAPI,
 } from '@excalidraw/excalidraw/types';
-import type { Theme } from '@excalidraw/excalidraw/element/types';
+import type {
+  OrderedExcalidrawElement,
+  Theme,
+} from '@excalidraw/excalidraw/element/types';
 import '@excalidraw/excalidraw/index.css';
 
 window.EXCALIDRAW_ASSET_PATH = '/excalidraw-assets/';
@@ -75,13 +79,13 @@ export function mountExcalidraw(
 
   root.render(
     <Excalidraw
-      excalidrawAPI={(instance) => {
+      excalidrawAPI={(instance: ExcalidrawImperativeAPI) => {
         api = instance;
       }}
       langCode="ko-KR"
       theme={initialTheme}
       UIOptions={{ canvasActions: { toggleTheme: true } }}
-      onChange={(elements, appState) => {
+      onChange={(elements: readonly OrderedExcalidrawElement[], appState: AppState) => {
         // onChange fires on every edit; only report an actual theme switch.
         if (appState.theme !== lastTheme) {
           lastTheme = appState.theme;

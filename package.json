@@ -1,6 +1,6 @@
 {
   "name": "sejong-office",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "description": "Browser-only document, diagram and viewer web app (static site)",
   "license": "GPL-3.0-only",
@@ -18,6 +18,11 @@
     "sync:upstreams": "bash scripts/sync-upstreams.sh"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.22.2"
+  },
+  "overrides": {
+    "online-3d-viewer": {
+      "fflate": "^0.8.4"
+    }
   }
 }

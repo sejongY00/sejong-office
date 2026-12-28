@@ -22,10 +22,17 @@ const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
 const utf8Encoder = new TextEncoder();
 // fflate 0.8.2 checks `val instanceof u8` inside zipSync(), which fails in Vitest jsdom if a
 // Uint8Array came from another realm (e.g. Node TextEncoder or jsdom Blob.arrayBuffer()).
-const FflateUint8Array = zipSync({}).constructor as new (length: number) => Uint8Array;
+const FflateUint8Array = zipSync({}).constructor as new (
+  length: number,
+) => Uint8Array<ArrayBuffer>;
 
-export function toZipEntryBytes(bytes: Uint8Array): Uint8Array {
-  if (Object.getPrototypeOf(bytes) === FflateUint8Array.prototype) return bytes;
+export function toZipEntryBytes(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
+  if (
+    bytes.buffer instanceof ArrayBuffer &&
+    Object.getPrototypeOf(bytes) === FflateUint8Array.prototype
+  ) {
+    return bytes as Uint8Array<ArrayBuffer>;
+  }
   const copy = new FflateUint8Array(bytes.byteLength);
   copy.set(bytes);
   return copy;
