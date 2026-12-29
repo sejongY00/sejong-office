@@ -50,7 +50,7 @@ const cadAssets = [
     'assets/mtext-renderer-worker.js',
   ],
   [
-    resolvePackage('@noto-pdf-ts/fonts-kr/dist/fonts/NotoSansKR-VF.ttf'),
+    [path.join(frontendDir, 'vendor/fonts/NotoSansKR-VF.ttf')],
     'viewer-assets/cad-resources/fonts/NotoSansKR-VF.ttf',
   ],
   [
@@ -264,10 +264,11 @@ await Promise.all(
   const modelCacheDir = path.join(frontendDir, '.cache', 'paddle-ocr-models');
   await mkdir(modelCacheDir, { recursive: true });
 
+  const PADDLE_MODELS_REV = '60c7c79a407c434c4dee94221703fd3278471f57';
   const MODEL_BASE =
-    'https://media.githubusercontent.com/media/PT-Perkasa-Pilar-Utama/ppu-paddle-ocr-models/main';
+    `https://media.githubusercontent.com/media/PT-Perkasa-Pilar-Utama/ppu-paddle-ocr-models/${PADDLE_MODELS_REV}`;
   const DICT_BASE =
-    'https://raw.githubusercontent.com/PT-Perkasa-Pilar-Utama/ppu-paddle-ocr-models/main';
+    `https://raw.githubusercontent.com/PT-Perkasa-Pilar-Utama/ppu-paddle-ocr-models/${PADDLE_MODELS_REV}`;
   const paddleFiles = [
     {
       url: `${MODEL_BASE}/detection/PP-OCRv5_mobile_det_infer.onnx`,

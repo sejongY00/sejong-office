@@ -51,6 +51,8 @@
 | **macOS** | Intel (`x64`) | `Sejong-Office-<version>-mac-x64.dmg` |
 | **Windows** | 64-bit (`x64`) | `Sejong-Office-<version>-win-x64.exe` (NSIS) |
 
+> **최소 지원 OS**: macOS **13 (Ventura)** 이상 (Electron 45 기준), Windows 10/11 (64-bit)
+
 > **macOS 비서명 앱 설치 안내**  
 > 데스크톱 앱은 Apple Developer 코드 서명 없이 배포됩니다. 최초 실행 시 *"확인되지 않은 개발자"* 또는 *"손상되어 열 수 없음"* 경고가 표시되면, 앱을 우클릭 → **열기**로 실행하거나 터미널에서 아래 명령으로 격리 속성을 해제한 뒤 실행하세요.
 >
@@ -75,7 +77,7 @@
 | **이미지 / 배경 제거** | `png`, `jpg`, `jpeg`, `webp`, `gif`, `bmp`, `ico` | Canvas 로컬 처리 | 웹 앱 전용 (`/tools/bg-remove`, `/tools/image-edit`) |
 
 - 홈 화면에서 PDF를 열면 **오피스 편집기**로 열리고, 문서 스캐너(`/tools/scanner`)에서 PDF를 열면 **페이지 이미지로 래스터화한 뒤 OCR·재저장**합니다.
-- `@rhwp/editor`는 `^0.9.0` 기준이며, 복잡한 공공문서에서는 한컴오피스와 조판 결과가 일부 다를 수 있습니다.
+- `@rhwp/editor`는 `^0.9.3` 기준이며, 복잡한 공공문서에서는 한컴오피스와 조판 결과가 일부 다를 수 있습니다.
 
 ### 문서 스캐너 (`/tools/scanner`)
 
@@ -93,7 +95,7 @@
 
 - **모노레포 (npm workspaces)**:
   - `packages/frontend` (`@sejong-office/frontend`): Vue 3 + Vite + TypeScript 정적 빌드 (`packages/frontend/dist`). 뷰어·OCR·PDF.js worker는 `/viewer-assets/`에, Pretendard 글꼴은 번들에 포함해 **자체 호스팅**(런타임 CDN fetch 없음).
-  - `packages/desktop` (`@sejong-office/desktop`): Electron 35 + `electron-builder` 기반 데스크톱 래퍼. `build:desktop`(`__DESKTOP_ONLY__`)로 문서 편집기 중심으로 번들링하고, OnlyOffice/RHWP 오프라인 에셋 및 한글 글꼴 패치(`koreanFontsPatch.cjs`)를 함께 패키징.
+  - `packages/desktop` (`@sejong-office/desktop`): Electron 45 + `electron-builder` 기반 데스크톱 래퍼. `build:desktop`(`__DESKTOP_ONLY__`)로 문서 편집기 중심으로 번들링하고, OnlyOffice/RHWP 오프라인 에셋 및 한글 글꼴 패치(`koreanFontsPatch.cjs`)를 함께 패키징.
 - **GitHub Pages 배포 (`.github/workflows/pages.yml`)**: `main` 브랜치 푸시 시 테스트(`npm test`) → 빌드(`npm run build`) → `404.html` SPA 폴백 복사 → GitHub Pages 배포. `/viewer-assets/` 절대 경로를 사용하므로 사용자 도메인 루트(`https://office.sejong.dev`)에 호스팅합니다.
 
 ### 오피스 편집기 (OnlyOffice / `ranuts/document`) 연동

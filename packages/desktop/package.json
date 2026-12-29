@@ -1,6 +1,6 @@
 {
   "name": "@sejong-office/desktop",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "private": true,
   "description": "Sejong Office desktop application (macOS & Windows)",
   "license": "GPL-3.0-only",
@@ -18,13 +18,14 @@
     "test": "node --test test/*.test.mjs"
   },
   "devDependencies": {
-    "electron": "35.7.5",
-    "electron-builder": "^26.0.12"
+    "electron": "45.8.2",
+    "electron-builder": "^26.0.12",
+    "sharp": "^0.35.5"
   },
   "build": {
     "appId": "dev.sejong.office",
     "productName": "Sejong Office",
-    "electronVersion": "35.7.5",
+    "electronVersion": "45.8.2",
     "afterPack": "scripts/after-pack.cjs",
     "publish": [
       {

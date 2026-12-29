@@ -100,7 +100,7 @@ Sejong Office는 상용 독점 글꼴(맑은 고딕, 바탕, 돋움, 굴림, Cal
 | --- | --- | --- | --- |
 | **나눔글꼴** (`NanumGothic`, `NanumBarunGothic`, `NanumSquare`, `NanumMyeongjo`) | `OFL-1.1` (SIL Open Font License 1.1) | [네이버 나눔글꼴](https://hangeul.naver.com/font) / [naver/nanumfont](https://github.com/naver/nanumfont) | 데스크톱 오프라인 오피스/RHWP 번들에 Regular·Bold 글꼴을 내장하며, 주요 한글 문서 글꼴(`맑은 고딕`, `바탕`, `돋움`, `굴림`, `궁서`, `함초롬바탕`, `함초롬돋움` 등)의 자동 대체 글꼴로 사용됩니다. |
 | **Pretendard** (`pretendard`) | `OFL-1.1` | [orioncactus/pretendard](https://github.com/orioncactus/pretendard) | 웹과 데스크톱 앱의 기본 UI 글꼴로 자체 호스팅됩니다. |
-| **Noto Sans KR** (`@noto-pdf-ts/fonts-kr`, `@fontsource-variable/noto-sans-kr`) | `OFL-1.1` | [notofonts/noto-cjk](https://github.com/notofonts/noto-cjk) | MLightCAD 뷰어의 한국어 대체 글꼴로 자체 호스팅됩니다(`/viewer-assets/cad-resources/fonts/`). |
+| **Noto Sans KR** (vendored `packages/frontend/vendor/fonts/NotoSansKR-VF.ttf`, `@fontsource-variable/noto-sans-kr` LICENSE) | `OFL-1.1` | [notofonts/noto-cjk](https://github.com/notofonts/noto-cjk) | MLightCAD 뷰어의 한국어 대체 글꼴로 자체 호스팅됩니다(`/viewer-assets/cad-resources/fonts/`). |
 
 ### 영문 및 기호 글꼴 (데스크톱 오프라인 오피스 카탈로그)
 
